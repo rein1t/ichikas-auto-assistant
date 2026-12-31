@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "b17cdb1d-14a7-44d4-8e9b-683342b611e2": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Interact.ButtonTalk",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 1027,
+          "y1": 503,
+          "x2": 1091,
+          "y2": 567
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 990,
+          "y1": 470,
+          "x2": 1140,
+          "y2": 610
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

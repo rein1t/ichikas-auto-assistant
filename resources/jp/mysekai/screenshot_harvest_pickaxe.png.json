@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "4098a2fa-df5b-4382-bf71-f90472f65c04": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Interact.ButtonPickaxe",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 1032,
+          "y1": 508,
+          "x2": 1096,
+          "y2": 572
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 990,
+          "y1": 470,
+          "x2": 1140,
+          "y2": 610
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

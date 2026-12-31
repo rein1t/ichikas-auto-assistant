@@ -21,6 +21,33 @@
         "en": "inherit"
       },
       "displayName": "烤森 布局按钮图标"
+    },
+    "5a0c2fea-2213-41db-98af-7aa507a9c452": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Hud.ButtonWorldMap",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 30,
+          "y1": 30,
+          "x2": 66,
+          "y2": 66
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 10,
+          "y1": 10,
+          "x2": 90,
+          "y2": 90
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      },
+      "displayName": "烤森 世界地图按钮"
     }
   }
 }

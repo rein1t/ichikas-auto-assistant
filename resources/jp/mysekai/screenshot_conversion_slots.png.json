@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "definitions": {
+    "3d69fd0a-e776-4d6c-a0b2-614bae150a5c": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.SlotEmpty",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 264,
+          "y1": 342,
+          "x2": 439,
+          "y2": 376
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 210,
+          "y1": 310,
+          "x2": 1070,
+          "y2": 410
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "3710c3ed-5f87-48cd-9f3b-a68916ce29dc": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.SlotLocked",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 579,
+          "y1": 342,
+          "x2": 703,
+          "y2": 376
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 210,
+          "y1": 310,
+          "x2": 1070,
+          "y2": 410
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

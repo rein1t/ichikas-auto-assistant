@@ -1,0 +1,103 @@
+{
+  "version": 3,
+  "definitions": {
+    "74b8f7a8-c052-4194-8940-12fc01a0a574": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.ButtonBack",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 21,
+          "y1": 23,
+          "x2": 62,
+          "y2": 62
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 0,
+          "y1": 0,
+          "x2": 100,
+          "y2": 100
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "1eaa6ec5-f85a-4a9e-9e5d-11bc4a07b0d8": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.ButtonMyHome",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 540,
+          "y1": 634,
+          "x2": 740,
+          "y2": 671
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 480,
+          "y1": 600,
+          "x2": 800,
+          "y2": 710
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "7d38148a-6629-4e42-8c41-9fd496961dab": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.ButtonFirstMeadow",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 1024,
+          "y1": 620,
+          "x2": 1225,
+          "y2": 647
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 980,
+          "y1": 590,
+          "x2": 1270,
+          "y2": 680
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "731a7274-c7c6-4876-99d5-373b73699c51": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.BadgeHere",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 751,
+          "y1": 381,
+          "x2": 835,
+          "y2": 412
+        },
+        "fixed": false
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

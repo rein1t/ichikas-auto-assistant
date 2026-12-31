@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "definitions": {
+    "06ca6916-9621-4527-9f75-5cc21664d7a0": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.TabBlueprint",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 52,
+          "y1": 401,
+          "x2": 109,
+          "y2": 424
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 20,
+          "y1": 320,
+          "x2": 145,
+          "y2": 460
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "70154ab6-adde-4949-96df-ff79d5f556d8": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.ButtonStart",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 1062,
+          "y1": 646,
+          "x2": 1204,
+          "y2": 670
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 1010,
+          "y1": 625,
+          "x2": 1260,
+          "y2": 710
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "f8327961-7106-408b-8f2f-070c5201e366": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Interact.ButtonConversion",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 1027,
+          "y1": 503,
+          "x2": 1091,
+          "y2": 567
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 990,
+          "y1": 470,
+          "x2": 1140,
+          "y2": 610
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

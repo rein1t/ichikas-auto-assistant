@@ -14,6 +14,7 @@ from .live.auto_live import auto_live
 from .mission_rewards import collect_mission_rewards
 from .event_shop import event_shop
 from ._dump_item import _dump_item
+from ._dump_mysekai_island import dump_mysekai_island
 from ._dump_sekai_home import _dump_sekai_home
 
 
@@ -35,6 +36,7 @@ def _build_catalog() -> TaskCatalog:
         TaskSpec('area_convos', '区域对话', '', area_convos, _config_enabled('area_convos')),
         TaskSpec('event_shop', '活动商店', '', event_shop, _config_enabled('event_shop')),
         TaskSpec('_dump_item', '保存 ListView Item Icon', '', _dump_item),
+        TaskSpec('_dump_mysekai_island', 'dump 烤森单岛', '', dump_mysekai_island, manual=True),
         TaskSpec(
             '_dump_sekai_home', 'dump 烤森', '', _dump_sekai_home,
             enabled=lambda config: config.developer.dump_sekai_home_enabled,

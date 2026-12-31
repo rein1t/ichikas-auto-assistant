@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "bc26b1fd-2171-467f-b4bc-dae39da51751": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.ConversionConfirm.ButtonStart",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 652,
+          "y1": 519,
+          "x2": 858,
+          "y2": 564
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 620,
+          "y1": 490,
+          "x2": 895,
+          "y2": 595
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

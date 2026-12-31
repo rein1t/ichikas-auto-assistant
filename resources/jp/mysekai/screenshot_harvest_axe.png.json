@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "15f4bc42-6043-49ba-8723-ab7707d9237d": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Interact.ButtonAxe",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 1032,
+          "y1": 508,
+          "x2": 1096,
+          "y2": 572
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 990,
+          "y1": 470,
+          "x2": 1140,
+          "y2": 610
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "0e8d02c0-9751-4ca3-99d3-f0ab8052f119": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.DialogSkipConfirm.ButtonSkip",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 658,
+          "y1": 401,
+          "x2": 863,
+          "y2": 447
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 620,
+          "y1": 370,
+          "x2": 900,
+          "y2": 480
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}
