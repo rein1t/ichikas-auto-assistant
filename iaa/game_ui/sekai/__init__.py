@@ -1,4 +1,23 @@
 from .camera import Camera
 from .joystick import Joystick
+from .stuck_detector import DEFAULT_STUCK_ROIS, StuckDetector, StuckUpdate
+from .visual_odometry import (
+    DEFAULT_VO_ROIS,
+    OdometryMethod,
+    OdometryUpdate,
+    VisualOdometry,
+    build_vo_mask,
+)
 
-__all__ = ['Camera', 'Joystick']
+__all__ = [
+    'Camera',
+    'DEFAULT_STUCK_ROIS',
+    'DEFAULT_VO_ROIS',
+    'Joystick',
+    'OdometryMethod',
+    'OdometryUpdate',
+    'StuckDetector',
+    'StuckUpdate',
+    'VisualOdometry',
+    'build_vo_mask',
+]

@@ -79,7 +79,8 @@ PageContainer {
     property var mysekaiConversionRecipeOptions: []
     property var mysekaiStaminaPolicyOptions: []
     property var mysekaiGatherAreasOptions: []
-    property var mysekaiTargetPriorities: []
+    property var mysekaiDataSourceOptions: []
+    property var mysekaiGatherFilterOptions: []
 
     // ── 模拟器实例 ──
     property var mumuInstances: []
@@ -291,6 +292,18 @@ PageContainer {
     FormBinder { id: lcB; data: root.config.device ? root.config.device.lifecycle : null; prefix: "device.lifecycle"; errors: root.errors; onCommitted: function(key, value) { root._commit("device.lifecycle", key, value) } }
     FormBinder { id: connB; data: root.config.device ? root.config.device.connection : null; prefix: "device.connection"; errors: root.errors; onCommitted: function(key, value) { root._commit("device.connection", key, value) } }
 
+    FormBinder {
+        id: materialIdsB
+        prefix: "tasks.mysekai"
+        errors: root.errors
+        data: {
+            var ids = root.config.tasks.mysekai.target_material_ids
+            if (ids && typeof ids.join === "function") ids = ids.join(", ")
+            return {target_material_ids: typeof ids === "string" ? ids : ""}
+        }
+        onCommitted: function(key, value) { root._commit(materialIdsB.prefix, key, value) }
+    }
+
     // 选项文本由 Python 侧按当前语言解析，语言变化后需重新拉取
     function reloadOptions() {
         root.lifecycleOptions = JSON.parse(root.settingsCtrl.lifecycleOptionsJson())
@@ -304,7 +317,8 @@ PageContainer {
         root.mysekaiConversionRecipeOptions = JSON.parse(root.settingsCtrl.mysekaiConversionRecipeOptionsJson())
         root.mysekaiStaminaPolicyOptions = JSON.parse(root.settingsCtrl.mysekaiStaminaPolicyOptionsJson())
         root.mysekaiGatherAreasOptions = JSON.parse(root.settingsCtrl.mysekaiGatherAreasOptionsJson())
-        root.mysekaiTargetPriorities = JSON.parse(root.settingsCtrl.mysekaiTargetPrioritiesJson())
+        root.mysekaiDataSourceOptions = JSON.parse(root.settingsCtrl.mysekaiDataSourceOptionsJson())
+        root.mysekaiGatherFilterOptions = JSON.parse(root.settingsCtrl.mysekaiGatherFilterOptionsJson())
     }
 
     Component.onCompleted: {
@@ -654,12 +668,65 @@ PageContainer {
                     binder: formB
                     field: "tasks.mysekai.gather_enabled"
                 }
+                FormComboBox {
+                    label: Tr.t("settings.field.mysekai.data_source")
+                    binder: formB
+                    field: "tasks.mysekai.data_source"
+                    options: root.mysekaiDataSourceOptions
+                    help: Tr.t("settings.help.mysekai.data_source")
+                }
+                FormTextField {
+                    label: Tr.t("settings.field.mysekai.haruki_api_base")
+                    binder: formB
+                    field: "tasks.mysekai.haruki_api_base"
+                    visible: root.config.tasks.mysekai.data_source === "haruki_api"
+                    help: Tr.t("settings.help.mysekai.haruki_api_base")
+                }
+                FormTextField {
+                    label: Tr.t("settings.field.mysekai.haruki_user_id")
+                    binder: formB
+                    field: "tasks.mysekai.haruki_user_id"
+                    visible: root.config.tasks.mysekai.data_source === "haruki_api"
+                    help: Tr.t("settings.help.mysekai.haruki_user_id")
+                }
+                FormTextField {
+                    label: Tr.t("settings.field.mysekai.local_snapshot_path")
+                    binder: formB
+                    field: "tasks.mysekai.local_snapshot_path"
+                    visible: root.config.tasks.mysekai.data_source === "local_json"
+                    help: Tr.t("settings.help.mysekai.local_snapshot_path")
+                }
                 FormSortableChecklist {
                     label: Tr.t("settings.field.mysekai.gather_areas")
                     binder: formB
                     field: "tasks.mysekai.gather_areas"
                     options: root.mysekaiGatherAreasOptions
                     Layout.preferredHeight: 100
+                }
+                FormComboBox {
+                    label: Tr.t("settings.field.mysekai.gather_filter")
+                    binder: formB
+                    field: "tasks.mysekai.gather_filter"
+                    options: root.mysekaiGatherFilterOptions
+                    help: Tr.t("settings.help.mysekai.gather_filter")
+                }
+                FormTextField {
+                    label: Tr.t("settings.field.mysekai.target_material_ids")
+                    binder: materialIdsB
+                    field: "target_material_ids"
+                    help: Tr.t("settings.help.mysekai.target_material_ids")
+                }
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.skip_empty_areas")
+                    binder: formB
+                    field: "tasks.mysekai.skip_empty_areas"
+                    help: Tr.t("settings.help.mysekai.skip_empty_areas")
+                }
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.use_sprint")
+                    binder: formB
+                    field: "tasks.mysekai.use_sprint"
+                    help: Tr.t("settings.help.mysekai.use_sprint")
                 }
                 FormCheckBox {
                     label: Tr.t("settings.field.mysekai.use_bulk_gather")
@@ -679,12 +746,12 @@ PageContainer {
                     field: "tasks.mysekai.max_gather_minutes"
                     placeholder: "15"
                 }
-                FormSortableChecklist {
-                    label: Tr.t("settings.field.mysekai.target_priorities")
+                FormTextField {
+                    label: Tr.t("settings.field.mysekai.max_vo_drift_px")
                     binder: formB
-                    field: "tasks.mysekai.target_priorities"
-                    options: root.mysekaiTargetPriorities
-                    Layout.preferredHeight: 220
+                    field: "tasks.mysekai.max_vo_drift_px"
+                    placeholder: "3000"
+                    help: Tr.t("settings.help.mysekai.max_vo_drift_px")
                 }
                 FormCheckBox {
                     label: Tr.t("settings.field.mysekai.debug_overlay")

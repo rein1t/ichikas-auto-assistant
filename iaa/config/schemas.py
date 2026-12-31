@@ -177,11 +177,19 @@ class MySekaiConfig(BaseModel):
     conversion_machine_enabled: bool = False
     conversion_recipe: Literal['none', 'blueprint_scraps', 'extra_blueprints'] = 'none'
     gather_enabled: bool = True
+    data_source: Literal['haruki_api', 'local_json'] = 'haruki_api'
+    haruki_api_base: str = 'https://toolbox-api-direct.haruki.seiunx.com'
+    haruki_user_id: str = ''
+    local_snapshot_path: str = ''
     gather_areas: list[Literal['first_meadow']] = Field(default_factory=lambda: ['first_meadow'])
+    gather_filter: Literal['rare_only', 'all', 'custom'] = 'rare_only'
+    target_material_ids: list[int] = Field(default_factory=list)
+    skip_empty_areas: bool = True
+    use_sprint: bool = True
     use_bulk_gather: bool = False
     stamina_policy: Literal['stop', 'drink_small', 'live_bonus'] = 'stop'
-    target_priorities: list[str] = Field(default_factory=lambda: ['chest', 'weather_spot', 'ore', 'toolbox', 'tree', 'plant'])
     max_gather_minutes: int = Field(default=15, ge=1, le=120)
+    max_vo_drift_px: int = Field(default=3000, ge=500, le=20000)
     debug_overlay: bool = False
 
     @field_validator('max_gather_minutes', mode='before')

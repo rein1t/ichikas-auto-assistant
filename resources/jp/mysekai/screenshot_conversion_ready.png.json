@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "definitions": {
+    "968bd8b7-acd9-4b05-ad6e-03632065916f": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.SlotComplete",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 253,
+          "y1": 317,
+          "x2": 448,
+          "y2": 343
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 210,
+          "y1": 306,
+          "x2": 1070,
+          "y2": 353
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "d15e2f6b-c6d2-419a-9aac-0aab7b199aba": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.ButtonClaim",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 291,
+          "y1": 626,
+          "x2": 412,
+          "y2": 661
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 242,
+          "y1": 613,
+          "x2": 1048,
+          "y2": 687
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

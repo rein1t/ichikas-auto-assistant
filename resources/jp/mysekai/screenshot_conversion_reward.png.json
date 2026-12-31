@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "52481d81-5565-4b6b-8531-9c92a40d5245": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.RewardBannerText",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 682,
+          "y1": 436,
+          "x2": 842,
+          "y2": 460
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 420,
+          "y1": 400,
+          "x2": 1080,
+          "y2": 479
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

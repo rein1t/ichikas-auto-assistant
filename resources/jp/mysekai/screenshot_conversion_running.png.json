@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "definitions": {
+    "b6c92074-eab6-44a8-b1f8-36c3771889c7": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.Conversion.SlotRunning",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 269,
+          "y1": 321,
+          "x2": 417,
+          "y2": 341
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 210,
+          "y1": 306,
+          "x2": 1070,
+          "y2": 353
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    }
+  }
+}

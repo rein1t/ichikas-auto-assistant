@@ -257,11 +257,28 @@ class SettingsController(QObject):
 
         mysekai = data.get('tasks', {}).get('mysekai')
         if isinstance(mysekai, dict):
-            minutes = mysekai.get('max_gather_minutes')
-            if isinstance(minutes, str):
-                text = minutes.strip()
-                if len(text) <= 10 and text.isascii() and text.isdecimal():
-                    mysekai['max_gather_minutes'] = int(text)
+            for field in ('max_gather_minutes', 'max_vo_drift_px'):
+                value = mysekai.get(field)
+                if isinstance(value, str):
+                    text = value.strip()
+                    digits = (
+                        text.removeprefix('-') if field == 'max_vo_drift_px' else text
+                    )
+                    if len(digits) <= 10 and digits.isascii() and digits.isdecimal():
+                        mysekai[field] = int(text)
+
+            material_ids = mysekai.get('target_material_ids')
+            if isinstance(material_ids, str):
+                parts = material_ids.replace(',', ' ').split()
+                if all(part.isascii() and part.isdecimal() for part in parts):
+                    try:
+                        material_ids = [int(part) for part in parts]
+                    except ValueError:
+                        pass
+            if isinstance(material_ids, list) and all(
+                type(item) is int and item > 0 for item in material_ids
+            ):
+                mysekai['target_material_ids'] = list(dict.fromkeys(material_ids))
 
         # nullable 字符串兜底（QML 侧已处理，此处作为安全网）
         solo = data.get('tasks', {}).get('solo_live', {})
@@ -324,20 +341,40 @@ class SettingsController(QObject):
 
         mysekai = data.get('tasks', {}).get('mysekai')
         if isinstance(mysekai, dict):
-            minutes = mysekai.get('max_gather_minutes')
-            error_key = None
-            if minutes is None or (isinstance(minutes, str) and not minutes.strip()):
-                error_key = 'settings.error.mysekai_max_gather_minutes_required'
-            elif isinstance(minutes, bool) or not isinstance(minutes, int):
-                error_key = 'settings.error.mysekai_max_gather_minutes_numeric'
-            elif not 1 <= minutes <= 120:
-                error_key = 'settings.error.mysekai_max_gather_minutes_range'
-            if error_key is not None:
-                issues.append({
-                    'severity': 'error',
-                    'field': 'tasks.mysekai.max_gather_minutes',
-                    'message': _msg(error_key),
-                })
+            for field, minimum, maximum in (
+                ('max_gather_minutes', 1, 120),
+                ('max_vo_drift_px', 500, 20000),
+            ):
+                value = mysekai.get(field)
+                if value is None or (isinstance(value, str) and not value.strip()):
+                    error = 'required'
+                elif type(value) is not int:
+                    error = 'numeric'
+                elif not minimum <= value <= maximum:
+                    error = 'range'
+                else:
+                    continue
+                issues.append(
+                    {
+                        'severity': 'error',
+                        'field': f'tasks.mysekai.{field}',
+                        'message': _msg(f'settings.error.mysekai_{field}_{error}'),
+                    }
+                )
+
+            material_ids = mysekai.get('target_material_ids')
+            if not isinstance(material_ids, list) or not all(
+                type(item) is int and item > 0 for item in material_ids
+            ):
+                issues.append(
+                    {
+                        'severity': 'error',
+                        'field': 'tasks.mysekai.target_material_ids',
+                        'message': _msg(
+                            'settings.error.mysekai_target_material_ids_invalid'
+                        ),
+                    }
+                )
 
         return issues
 
@@ -442,9 +479,16 @@ class SettingsController(QObject):
         return self._options_json(MYSEKAI_GATHER_AREA_DISPLAY_MAP.items())
 
     @Slot(result=str)
-    def mysekaiTargetPrioritiesJson(self) -> str:
-        from ..models import MYSEKAI_TARGET_PRIORITY_DISPLAY_MAP
-        return self._options_json(MYSEKAI_TARGET_PRIORITY_DISPLAY_MAP.items())
+    def mysekaiDataSourceOptionsJson(self) -> str:
+        from ..models import MYSEKAI_DATA_SOURCE_LABELS
+
+        return self._options_json(MYSEKAI_DATA_SOURCE_LABELS.items())
+
+    @Slot(result=str)
+    def mysekaiGatherFilterOptionsJson(self) -> str:
+        from ..models import MYSEKAI_GATHER_FILTER_LABELS
+
+        return self._options_json(MYSEKAI_GATHER_FILTER_LABELS.items())
 
     # ── 设备实例枚举 ─────────────────────────────────────────────────────────
 

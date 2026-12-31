@@ -15,9 +15,6 @@ from iaa.config.store import create_store
 from iaa.i18n_overlay import EN_US, ZH_CN
 from iaa.tasks.registry import TASK_CATALOG
 
-_TARGET_PRIORITIES = ('chest', 'weather_spot', 'ore', 'toolbox', 'tree', 'plant')
-_MAX_GATHER_MINUTES_FIELD = 'tasks.mysekai.max_gather_minutes'
-
 
 class MySekaiConfigAndUiTests(unittest.TestCase):
     def test_mysekai_config_has_conservative_v1_defaults(self) -> None:
@@ -29,11 +26,19 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
                 'conversion_machine_enabled': False,
                 'conversion_recipe': 'none',
                 'gather_enabled': True,
+                'data_source': 'haruki_api',
+                'haruki_api_base': 'https://toolbox-api-direct.haruki.seiunx.com',
+                'haruki_user_id': '',
+                'local_snapshot_path': '',
                 'gather_areas': ['first_meadow'],
+                'gather_filter': 'rare_only',
+                'target_material_ids': [],
+                'skip_empty_areas': True,
+                'use_sprint': True,
                 'use_bulk_gather': False,
                 'stamina_policy': 'stop',
-                'target_priorities': list(_TARGET_PRIORITIES),
                 'max_gather_minutes': 15,
+                'max_vo_drift_px': 3000,
                 'debug_overlay': False,
             },
         )
@@ -43,32 +48,46 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
         second = MySekaiConfig()
 
         first.gather_areas.clear()
-        first.target_priorities.reverse()
+        first.target_material_ids.append(7)
 
         self.assertEqual(second.gather_areas, ['first_meadow'])
-        self.assertEqual(second.target_priorities, list(_TARGET_PRIORITIES))
+        self.assertEqual(second.target_material_ids, [])
 
-    def test_v6_profile_without_mysekai_loads_with_defaults(self) -> None:
+    def test_v6_profile_without_route_b_settings_loads_with_defaults(self) -> None:
         self.assertEqual(CONFIG_VERSION_CODE, 6)
-        profile = IaaConfig.model_validate({
-            'name': 'existing',
-            'version': 6,
-            'tasks': {'gift': {'enabled': False}},
-        })
+        for mysekai_settings in ({}, {'mysekai': {'target_priorities': ['chest']}}):
+            with self.subTest(mysekai_settings=mysekai_settings):
+                profile = IaaConfig.model_validate(
+                    {
+                        'name': 'existing',
+                        'version': 6,
+                        'tasks': {'gift': {'enabled': False}, **mysekai_settings},
+                    }
+                )
 
-        self.assertEqual(profile.version, 6)
-        self.assertEqual(profile.tasks.mysekai, MySekaiConfig())
-        self.assertIs(profile.tasks.gift.enabled, False)
+                self.assertEqual(profile.version, 6)
+                self.assertEqual(profile.tasks.mysekai, MySekaiConfig())
+                self.assertNotIn(
+                    'target_priorities', profile.tasks.mysekai.model_dump()
+                )
+                self.assertIs(profile.tasks.gift.enabled, False)
 
     def test_profile_store_round_trips_mysekai_settings(self) -> None:
-        priorities = list(reversed(_TARGET_PRIORITIES))
         profile = IaaConfig(name='mysekai')
         profile.tasks.mysekai = MySekaiConfig(
             enabled=True,
             conversion_recipe='extra_blueprints',
+            data_source='local_json',
+            haruki_api_base='https://example.test',
+            haruki_user_id='12345',
+            local_snapshot_path='snapshot.json',
+            gather_filter='custom',
+            target_material_ids=[7, 2],
+            skip_empty_areas=False,
+            use_sprint=False,
             stamina_policy='drink_small',
-            target_priorities=priorities,
             max_gather_minutes=80,
+            max_vo_drift_px=1500,
             debug_overlay=True,
         )
 
@@ -77,76 +96,161 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             create_store(conf_dir).write(profile.name, profile)
             saved = create_store(conf_dir).read(profile.name).tasks.mysekai
 
-        self.assertIs(saved.enabled, True)
-        self.assertEqual(saved.conversion_recipe, 'extra_blueprints')
-        self.assertEqual(saved.stamina_policy, 'drink_small')
-        self.assertEqual(saved.target_priorities, priorities)
-        self.assertEqual(saved.max_gather_minutes, 80)
-        self.assertIs(saved.debug_overlay, True)
+        self.assertEqual(saved, profile.tasks.mysekai)
 
     def test_mysekai_config_rejects_invalid_enums_and_gather_limits(self) -> None:
         for field, value in (
             ('conversion_recipe', 'invalid'),
             ('stamina_policy', 'invalid'),
+            ('data_source', 'invalid'),
+            ('gather_filter', 'invalid'),
             ('max_gather_minutes', 0),
             ('max_gather_minutes', 121),
             ('max_gather_minutes', True),
+            ('max_vo_drift_px', 499),
+            ('max_vo_drift_px', 20001),
+            ('max_vo_drift_px', True),
         ):
             with self.subTest(field=field, value=value):
                 with self.assertRaises(ValidationError) as raised:
                     MySekaiConfig.model_validate({field: value})
-                self.assertEqual([error['loc'] for error in raised.exception.errors()], [(field,)])
+                self.assertEqual(
+                    [error['loc'] for error in raised.exception.errors()], [(field,)]
+                )
 
-    def test_settings_save_normalizes_gather_minutes_to_a_persisted_int(self) -> None:
+    def test_settings_save_normalizes_mysekai_draft_values(self) -> None:
         with TemporaryDirectory() as root:
             conf_dir = Path(root) / 'conf'
             config = ConfigService(create_store(conf_dir))
-            controller = SettingsController(SimpleNamespace(config=config), get_language=lambda: 'zh_CN')
+            controller = SettingsController(
+                SimpleNamespace(config=config), get_language=lambda: 'zh_CN'
+            )
+            material_field = 'tasks.mysekai.target_material_ids'
 
-            controller.setField(_MAX_GATHER_MINUTES_FIELD, '25')
+            controller.setField('tasks.mysekai.max_gather_minutes', '25')
+            controller.setField('tasks.mysekai.max_vo_drift_px', ' 500 ')
+            controller.setField(material_field, '7, 2 7,03')
 
+            self.assertEqual(
+                controller.config['tasks']['mysekai']['target_material_ids'],
+                '7, 2 7,03',
+            )
+            self.assertEqual(json.loads(controller.validateJson()), [])
             self.assertTrue(controller.save())
-            saved = create_store(conf_dir).read_raw(config.current_config_name)
-            minutes = saved['tasks']['mysekai']['max_gather_minutes']
-            self.assertEqual(minutes, 25)
-            self.assertIs(type(minutes), int)
+            saved = create_store(conf_dir).read_raw(config.current_config_name)[
+                'tasks'
+            ]['mysekai']
+            self.assertEqual(saved['max_gather_minutes'], 25)
+            self.assertIs(type(saved['max_gather_minutes']), int)
+            self.assertEqual(saved['max_vo_drift_px'], 500)
+            self.assertIs(type(saved['max_vo_drift_px']), int)
+            self.assertEqual(saved['target_material_ids'], [7, 2, 3])
+            self.assertEqual(
+                controller.config['tasks']['mysekai']['target_material_ids'], [7, 2, 3]
+            )
 
-    def test_settings_rejects_invalid_gather_minutes_with_field_errors(self) -> None:
+            controller.setListField(material_field, [5, 1, 5, 3, 1])
+            controller.setField('tasks.mysekai.max_vo_drift_px', '20000')
+            self.assertTrue(controller.save())
+            saved = create_store(conf_dir).read_raw(config.current_config_name)[
+                'tasks'
+            ]['mysekai']
+            self.assertEqual(saved['target_material_ids'], [5, 1, 3])
+            self.assertEqual(saved['max_vo_drift_px'], 20000)
+
+            controller.setField(material_field, ' ')
+            self.assertTrue(controller.save())
+            self.assertEqual(
+                controller.config['tasks']['mysekai']['target_material_ids'], []
+            )
+
+    def test_settings_rejects_invalid_mysekai_values_with_field_errors(self) -> None:
         config = SimpleNamespace(conf=IaaConfig(name='mysekai'), save=Mock())
-        controller = SettingsController(SimpleNamespace(config=config), get_language=lambda: 'zh_CN')
-        for value, error_suffix in (
-            ('', 'required'),
-            ('abc', 'numeric'),
-            (0, 'range'),
-            (121, 'range'),
-            ('9' * 5000, 'numeric'),
-            ('２５', 'numeric'),
+        controller = SettingsController(
+            SimpleNamespace(config=config), get_language=lambda: 'zh_CN'
+        )
+        for field, value, error_suffix in (
+            ('max_gather_minutes', '', 'required'),
+            ('max_gather_minutes', 'abc', 'numeric'),
+            ('max_gather_minutes', 0, 'range'),
+            ('max_gather_minutes', 121, 'range'),
+            ('max_gather_minutes', '9' * 5000, 'numeric'),
+            ('max_gather_minutes', '２５', 'numeric'),
+            ('max_vo_drift_px', None, 'required'),
+            ('max_vo_drift_px', '  ', 'required'),
+            ('max_vo_drift_px', '3000.0', 'numeric'),
+            ('max_vo_drift_px', 3000.0, 'numeric'),
+            ('max_vo_drift_px', True, 'numeric'),
+            ('max_vo_drift_px', '9' * 5000, 'numeric'),
+            ('max_vo_drift_px', '-1', 'range'),
+            ('max_vo_drift_px', '499', 'range'),
+            ('max_vo_drift_px', 20001, 'range'),
+            ('target_material_ids', '7, 0', 'invalid'),
+            ('target_material_ids', '-2, 7', 'invalid'),
+            ('target_material_ids', '7;2', 'invalid'),
+            ('target_material_ids', '7, ２', 'invalid'),
+            ('target_material_ids', '9' * 5000, 'invalid'),
+            ('target_material_ids', [7, -1], 'invalid'),
+            ('target_material_ids', [7, '2'], 'invalid'),
+            ('target_material_ids', [7, 2.0], 'invalid'),
+            ('target_material_ids', [7, True], 'invalid'),
         ):
-            with self.subTest(value=value):
-                controller.setField(_MAX_GATHER_MINUTES_FIELD, value)
+            with self.subTest(field=field, value=value):
+                path = f'tasks.mysekai.{field}'
+                controller.setField(path, value)
 
                 self.assertFalse(controller.save())
                 issues = json.loads(controller.validateJson())
                 self.assertIn(
                     {
-                        'field': _MAX_GATHER_MINUTES_FIELD,
+                        'field': path,
                         'severity': 'error',
-                        'message': ZH_CN[f'settings.error.mysekai_max_gather_minutes_{error_suffix}'],
+                        'message': ZH_CN[
+                            f'settings.error.mysekai_{field}_{error_suffix}'
+                        ],
                     },
                     issues,
                 )
+                controller.discard()
         config.save.assert_not_called()
 
     def test_mysekai_option_json_labels_follow_the_current_ui_language(self) -> None:
-        service = SimpleNamespace(config=SimpleNamespace(conf=IaaConfig(name='mysekai')))
+        self.assertEqual(ZH_CN.keys(), EN_US.keys())
+        self.assertNotIn('settings.field.mysekai.target_priorities', ZH_CN)
+        for option in ('chest', 'weather_spot', 'ore', 'toolbox', 'tree', 'plant'):
+            self.assertNotIn(f'settings.option.mysekai.{option}', ZH_CN)
+        for field in (
+            'data_source',
+            'haruki_api_base',
+            'haruki_user_id',
+            'local_snapshot_path',
+            'gather_filter',
+            'target_material_ids',
+            'skip_empty_areas',
+            'use_sprint',
+            'max_vo_drift_px',
+        ):
+            self.assertIn(f'settings.field.mysekai.{field}', ZH_CN)
+            self.assertIn(f'settings.help.mysekai.{field}', ZH_CN)
+
+        service = SimpleNamespace(
+            config=SimpleNamespace(conf=IaaConfig(name='mysekai'))
+        )
         language = Mock()
         controller = SettingsController(service, get_language=language)
 
         for read_options, values in (
-            (controller.mysekaiConversionRecipeOptionsJson, ('none', 'blueprint_scraps', 'extra_blueprints')),
-            (controller.mysekaiStaminaPolicyOptionsJson, ('stop', 'drink_small', 'live_bonus')),
+            (
+                controller.mysekaiConversionRecipeOptionsJson,
+                ('none', 'blueprint_scraps', 'extra_blueprints'),
+            ),
+            (
+                controller.mysekaiStaminaPolicyOptionsJson,
+                ('stop', 'drink_small', 'live_bonus'),
+            ),
             (controller.mysekaiGatherAreasOptionsJson, ('first_meadow',)),
-            (controller.mysekaiTargetPrioritiesJson, _TARGET_PRIORITIES),
+            (controller.mysekaiDataSourceOptionsJson, ('haruki_api', 'local_json')),
+            (controller.mysekaiGatherFilterOptionsJson, ('rare_only', 'all', 'custom')),
         ):
             with self.subTest(method=read_options.__name__):
                 language.return_value = 'zh_CN'
@@ -158,7 +262,12 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
                     self.assertEqual(
                         options,
                         [
-                            {'value': value, 'label': translations[f'settings.option.mysekai.{value}']}
+                            {
+                                'value': value,
+                                'label': translations[
+                                    f'settings.option.mysekai.{value}'
+                                ],
+                            }
                             for value in values
                         ],
                     )

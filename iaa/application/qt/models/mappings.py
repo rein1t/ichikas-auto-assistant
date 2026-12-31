@@ -73,13 +73,17 @@ MYSEKAI_GATHER_AREA_DISPLAY_MAP: dict[Literal['first_meadow'], MessageRef] = {
     'first_meadow': MessageRef('settings.option.mysekai.first_meadow'),
 }
 
-MYSEKAI_TARGET_PRIORITY_DISPLAY_MAP: dict[str, MessageRef] = {
-    'chest': MessageRef('settings.option.mysekai.chest'),
-    'weather_spot': MessageRef('settings.option.mysekai.weather_spot'),
-    'ore': MessageRef('settings.option.mysekai.ore'),
-    'toolbox': MessageRef('settings.option.mysekai.toolbox'),
-    'tree': MessageRef('settings.option.mysekai.tree'),
-    'plant': MessageRef('settings.option.mysekai.plant'),
+MYSEKAI_DATA_SOURCE_LABELS: dict[Literal['haruki_api', 'local_json'], MessageRef] = {
+    'haruki_api': MessageRef('settings.option.mysekai.haruki_api'),
+    'local_json': MessageRef('settings.option.mysekai.local_json'),
+}
+
+MYSEKAI_GATHER_FILTER_LABELS: dict[
+    Literal['rare_only', 'all', 'custom'], MessageRef
+] = {
+    'rare_only': MessageRef('settings.option.mysekai.rare_only'),
+    'all': MessageRef('settings.option.mysekai.all'),
+    'custom': MessageRef('settings.option.mysekai.custom'),
 }
 
 DEFAULT_MUMU_INSTANCE_LABEL = '默认'
