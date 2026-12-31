@@ -1,6 +1,6 @@
 # ruff: noqa: E701
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from iaa.definitions.enums import (
     LinkAccountOptions,
     GameCharacter,
@@ -171,6 +171,27 @@ class MissionRewardsConfig(BaseModel):
     enabled: bool = True
 
 
+class MySekaiConfig(BaseModel):
+    enabled: bool = False
+    home_visitors_enabled: bool = True
+    conversion_machine_enabled: bool = False
+    conversion_recipe: Literal['none', 'blueprint_scraps', 'extra_blueprints'] = 'none'
+    gather_enabled: bool = True
+    gather_areas: list[Literal['first_meadow']] = Field(default_factory=lambda: ['first_meadow'])
+    use_bulk_gather: bool = False
+    stamina_policy: Literal['stop', 'drink_small', 'live_bonus'] = 'stop'
+    target_priorities: list[str] = Field(default_factory=lambda: ['chest', 'weather_spot', 'ore', 'toolbox', 'tree', 'plant'])
+    max_gather_minutes: int = Field(default=15, ge=1, le=120)
+    debug_overlay: bool = False
+
+    @field_validator('max_gather_minutes', mode='before')
+    @classmethod
+    def _reject_boolean_minutes(cls, value):
+        if isinstance(value, bool):
+            raise ValueError('采集时限必须是整数。')
+        return value
+
+
 class TasksConfig(BaseModel):
     """所有常规任务的配置，task_id 与字段名一一对应。"""
     start_game: StartGameConfig = StartGameConfig()
@@ -182,6 +203,7 @@ class TasksConfig(BaseModel):
     area_convos: AreaConvosConfig = AreaConvosConfig()
     event_shop: EventStoreConfig = EventStoreConfig()
     mission_rewards: MissionRewardsConfig = MissionRewardsConfig()
+    mysekai: MySekaiConfig = Field(default_factory=MySekaiConfig)
 
     def is_enabled(self, task_id: str) -> bool:
         task_conf = getattr(self, task_id, None)

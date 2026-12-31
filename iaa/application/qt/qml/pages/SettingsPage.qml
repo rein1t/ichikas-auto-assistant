@@ -76,6 +76,10 @@ PageContainer {
     property var challengeCharacters: []
     property var challengeAwards: []
     property var eventShopItems: []
+    property var mysekaiConversionRecipeOptions: []
+    property var mysekaiStaminaPolicyOptions: []
+    property var mysekaiGatherAreasOptions: []
+    property var mysekaiTargetPriorities: []
 
     // ── 模拟器实例 ──
     property var mumuInstances: []
@@ -297,6 +301,10 @@ PageContainer {
         root.challengeCharacters = JSON.parse(root.settingsCtrl.challengeCharactersJson())
         root.challengeAwards = JSON.parse(root.settingsCtrl.challengeAwardsJson())
         root.eventShopItems = JSON.parse(root.settingsCtrl.eventShopItemsJson())
+        root.mysekaiConversionRecipeOptions = JSON.parse(root.settingsCtrl.mysekaiConversionRecipeOptionsJson())
+        root.mysekaiStaminaPolicyOptions = JSON.parse(root.settingsCtrl.mysekaiStaminaPolicyOptionsJson())
+        root.mysekaiGatherAreasOptions = JSON.parse(root.settingsCtrl.mysekaiGatherAreasOptionsJson())
+        root.mysekaiTargetPriorities = JSON.parse(root.settingsCtrl.mysekaiTargetPrioritiesJson())
     }
 
     Component.onCompleted: {
@@ -336,6 +344,7 @@ PageContainer {
         target: TextBridge
         function onLanguageChanged() {
             root.reloadOptions()
+            root.refreshValidation()
             if (root.isMumu) root.refreshMumuInstances()
             else if (root.lcType === "avd") root.refreshAvdInstances()
         }
@@ -617,6 +626,71 @@ PageContainer {
                     field: "tasks.event_shop.purchase_items"
                     options: root.eventShopItems
                     Layout.preferredHeight: 300
+                }
+            }
+
+            FormGroupBox {
+                title: Tr.t("settings.group.mysekai")
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.home_visitors_enabled")
+                    binder: formB
+                    field: "tasks.mysekai.home_visitors_enabled"
+                }
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.conversion_machine_enabled")
+                    binder: formB
+                    field: "tasks.mysekai.conversion_machine_enabled"
+                    help: Tr.t("settings.help.mysekai.conversion_machine_enabled")
+                }
+                FormComboBox {
+                    label: Tr.t("settings.field.mysekai.conversion_recipe")
+                    binder: formB
+                    field: "tasks.mysekai.conversion_recipe"
+                    options: root.mysekaiConversionRecipeOptions
+                    help: Tr.t("settings.help.mysekai.conversion_recipe")
+                }
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.gather_enabled")
+                    binder: formB
+                    field: "tasks.mysekai.gather_enabled"
+                }
+                FormSortableChecklist {
+                    label: Tr.t("settings.field.mysekai.gather_areas")
+                    binder: formB
+                    field: "tasks.mysekai.gather_areas"
+                    options: root.mysekaiGatherAreasOptions
+                    Layout.preferredHeight: 100
+                }
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.use_bulk_gather")
+                    binder: formB
+                    field: "tasks.mysekai.use_bulk_gather"
+                    help: Tr.t("settings.help.mysekai.use_bulk_gather")
+                }
+                FormComboBox {
+                    label: Tr.t("settings.field.mysekai.stamina_policy")
+                    binder: formB
+                    field: "tasks.mysekai.stamina_policy"
+                    options: root.mysekaiStaminaPolicyOptions
+                }
+                FormTextField {
+                    label: Tr.t("settings.field.mysekai.max_gather_minutes")
+                    binder: formB
+                    field: "tasks.mysekai.max_gather_minutes"
+                    placeholder: "15"
+                }
+                FormSortableChecklist {
+                    label: Tr.t("settings.field.mysekai.target_priorities")
+                    binder: formB
+                    field: "tasks.mysekai.target_priorities"
+                    options: root.mysekaiTargetPriorities
+                    Layout.preferredHeight: 220
+                }
+                FormCheckBox {
+                    label: Tr.t("settings.field.mysekai.debug_overlay")
+                    binder: formB
+                    field: "tasks.mysekai.debug_overlay"
+                    help: Tr.t("settings.help.mysekai.debug_overlay")
                 }
             }
 

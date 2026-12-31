@@ -13,6 +13,7 @@ from .area_convos import area_convos
 from .live.auto_live import auto_live
 from .mission_rewards import collect_mission_rewards
 from .event_shop import event_shop
+from .mysekai import mysekai
 from ._dump_item import _dump_item
 from ._dump_mysekai_island import dump_mysekai_island
 from ._dump_sekai_home import _dump_sekai_home
@@ -45,6 +46,7 @@ def _build_catalog() -> TaskCatalog:
             'mission_rewards', '任务奖励', '', collect_mission_rewards,
             enabled=_config_enabled('mission_rewards'),
         ),
+        TaskSpec('mysekai', '烤森日常', '', mysekai, _config_enabled('mysekai')),
         TaskSpec('main_story', '刷主线剧情', '', farm_story, manual=True),
         TaskSpec('auto_live', '自动演出', '', auto_live, manual=True),
     )

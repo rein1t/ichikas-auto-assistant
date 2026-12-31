@@ -55,6 +55,33 @@ CONTROL_IMPL_DISPLAY_MAP: dict[
     'playcover': _literal('PlayCover', 'PlayCover'),
 }
 
+MYSEKAI_CONVERSION_RECIPE_DISPLAY_MAP: dict[
+    Literal['none', 'blueprint_scraps', 'extra_blueprints'], MessageRef
+] = {
+    'none': MessageRef('settings.option.mysekai.none'),
+    'blueprint_scraps': MessageRef('settings.option.mysekai.blueprint_scraps'),
+    'extra_blueprints': MessageRef('settings.option.mysekai.extra_blueprints'),
+}
+
+MYSEKAI_STAMINA_POLICY_DISPLAY_MAP: dict[Literal['stop', 'drink_small', 'live_bonus'], MessageRef] = {
+    'stop': MessageRef('settings.option.mysekai.stop'),
+    'drink_small': MessageRef('settings.option.mysekai.drink_small'),
+    'live_bonus': MessageRef('settings.option.mysekai.live_bonus'),
+}
+
+MYSEKAI_GATHER_AREA_DISPLAY_MAP: dict[Literal['first_meadow'], MessageRef] = {
+    'first_meadow': MessageRef('settings.option.mysekai.first_meadow'),
+}
+
+MYSEKAI_TARGET_PRIORITY_DISPLAY_MAP: dict[str, MessageRef] = {
+    'chest': MessageRef('settings.option.mysekai.chest'),
+    'weather_spot': MessageRef('settings.option.mysekai.weather_spot'),
+    'ore': MessageRef('settings.option.mysekai.ore'),
+    'toolbox': MessageRef('settings.option.mysekai.toolbox'),
+    'tree': MessageRef('settings.option.mysekai.tree'),
+    'plant': MessageRef('settings.option.mysekai.plant'),
+}
+
 DEFAULT_MUMU_INSTANCE_LABEL = '默认'
 CHALLENGE_CHARACTER_GROUPS: list[tuple[str, list[GameCharacter]]] = [
     (

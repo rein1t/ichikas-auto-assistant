@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import threading
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -254,6 +255,14 @@ class SettingsController(QObject):
             if wtext.isdigit():
                 cm['watch_ad_wait_sec'] = int(wtext)
 
+        mysekai = data.get('tasks', {}).get('mysekai')
+        if isinstance(mysekai, dict):
+            minutes = mysekai.get('max_gather_minutes')
+            if isinstance(minutes, str):
+                text = minutes.strip()
+                if len(text) <= 10 and text.isascii() and text.isdecimal():
+                    mysekai['max_gather_minutes'] = int(text)
+
         # nullable 字符串兜底（QML 侧已处理，此处作为安全网）
         solo = data.get('tasks', {}).get('solo_live', {})
         if solo.get('song_name') in (None, '', '保持不变'):
@@ -312,6 +321,23 @@ class SettingsController(QObject):
             issues.append({'severity': 'error', 'field': 'tasks.cm.watch_ad_wait_sec', 'message': _msg('settings.error.watch_ad_wait_sec_numeric')})
         elif int(wtext) <= 0:
             issues.append({'severity': 'error', 'field': 'tasks.cm.watch_ad_wait_sec', 'message': _msg('settings.error.watch_ad_wait_sec_positive')})
+
+        mysekai = data.get('tasks', {}).get('mysekai')
+        if isinstance(mysekai, dict):
+            minutes = mysekai.get('max_gather_minutes')
+            error_key = None
+            if minutes is None or (isinstance(minutes, str) and not minutes.strip()):
+                error_key = 'settings.error.mysekai_max_gather_minutes_required'
+            elif isinstance(minutes, bool) or not isinstance(minutes, int):
+                error_key = 'settings.error.mysekai_max_gather_minutes_numeric'
+            elif not 1 <= minutes <= 120:
+                error_key = 'settings.error.mysekai_max_gather_minutes_range'
+            if error_key is not None:
+                issues.append({
+                    'severity': 'error',
+                    'field': 'tasks.mysekai.max_gather_minutes',
+                    'message': _msg(error_key),
+                })
 
         return issues
 
@@ -393,6 +419,32 @@ class SettingsController(QObject):
         from ..models import shop_items_for_ui
 
         return json.dumps(shop_items_for_ui(), ensure_ascii=False, default=self._resolve_label_json_default)
+
+    def _options_json(self, items: Iterable[tuple[str, MessageRef]]) -> str:
+        return json.dumps(
+            [{'value': value, 'label': self._resolve_label(label)} for value, label in items],
+            ensure_ascii=False,
+        )
+
+    @Slot(result=str)
+    def mysekaiConversionRecipeOptionsJson(self) -> str:
+        from ..models import MYSEKAI_CONVERSION_RECIPE_DISPLAY_MAP
+        return self._options_json(MYSEKAI_CONVERSION_RECIPE_DISPLAY_MAP.items())
+
+    @Slot(result=str)
+    def mysekaiStaminaPolicyOptionsJson(self) -> str:
+        from ..models import MYSEKAI_STAMINA_POLICY_DISPLAY_MAP
+        return self._options_json(MYSEKAI_STAMINA_POLICY_DISPLAY_MAP.items())
+
+    @Slot(result=str)
+    def mysekaiGatherAreasOptionsJson(self) -> str:
+        from ..models import MYSEKAI_GATHER_AREA_DISPLAY_MAP
+        return self._options_json(MYSEKAI_GATHER_AREA_DISPLAY_MAP.items())
+
+    @Slot(result=str)
+    def mysekaiTargetPrioritiesJson(self) -> str:
+        from ..models import MYSEKAI_TARGET_PRIORITY_DISPLAY_MAP
+        return self._options_json(MYSEKAI_TARGET_PRIORITY_DISPLAY_MAP.items())
 
     # ── 设备实例枚举 ─────────────────────────────────────────────────────────
 
