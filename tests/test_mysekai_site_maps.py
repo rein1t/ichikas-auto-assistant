@@ -259,7 +259,7 @@ class MySekaiSiteMapsTests(unittest.TestCase):
             planner.plan_path((2, -12), (0, 0)),
             (north, south, RouteWaypoint(0, 0, 'target')),
         )
-        for start, target in (((0, 0), (2, -5)), ((2, -12), (0, -13))):
+        for start, target in (((0, 0), (1, -5)), ((2, -12), (0, -13))):
             with self.subTest(start=start, target=target):
                 self.assertEqual(
                     planner.plan_path(start, target),
@@ -303,3 +303,95 @@ class MySekaiSiteMapsTests(unittest.TestCase):
         for x in (float('nan'), float('inf'), float('-inf')):
             with self.subTest(x=x), self.assertRaises(ValueError):
                 spec.barrier_limit_at(x)
+
+    @staticmethod
+    def _inside_polygon(
+        point: tuple[float, float], polygon: tuple[tuple[float, float], ...]
+    ) -> bool:
+        px, pz = point
+        inside = False
+        count = len(polygon)
+        for i in range(count):
+            ax, az = polygon[i]
+            bx, bz = polygon[(i + 1) % count]
+            if (az > pz) != (bz > pz):
+                cross_x = ax + (pz - az) * (bx - ax) / (bz - az)
+                if px < cross_x:
+                    inside = not inside
+        return inside
+
+    def _assert_path_avoids_obstacles(
+        self,
+        planner_area: str,
+        start: tuple[float, float],
+        path: tuple[RouteWaypoint, ...],
+    ) -> None:
+        spec = get_site_spec(planner_area)
+        points = (start, *((wp.x, wp.z) for wp in path))
+        for (x0, z0), (x1, z1) in pairwise(points):
+            for step in range(1, 100):
+                fraction = step / 100
+                sample = (x0 + (x1 - x0) * fraction, z0 + (z1 - z0) * fraction)
+                for polygon in spec.obstacles:
+                    self.assertFalse(
+                        self._inside_polygon(sample, polygon),
+                        f'{sample} 落入禁行多边形',
+                    )
+
+    def test_invalid_obstacle_polygons_and_nonfinite_nav_waypoints_raise(self) -> None:
+        spec = get_site_spec('memorial_place')
+        nan, inf = float('nan'), float('inf')
+        for obstacles in (
+            (((0.0, 0.0), (1.0, 0.0)),),
+            (((0.0, 0.0), (1.0, 0.0), (nan, 1.0)),),
+            (((0.0, 0.0), (inf, 0.0), (0.0, 1.0)),),
+            (((0.0, 0.0), (1.0, -inf), (0.0, 1.0)),),
+        ):
+            with self.subTest(obstacles=obstacles), self.assertRaises(ValueError):
+                replace(spec, obstacles=obstacles)
+        for value in (nan, inf, -inf):
+            for waypoint in (RouteWaypoint(value, 0.0), RouteWaypoint(0.0, value)):
+                with self.subTest(waypoint=waypoint), self.assertRaises(ValueError):
+                    replace(spec, nav_waypoints=(waypoint,))
+
+    def test_memorial_place_routes_detour_around_lake_and_warehouse(self) -> None:
+        planner = get_route_planner('memorial_place')
+        for start, target in (
+            ((-10.0, 4.0), (-30.0, -13.0)),
+            ((0.0, 0.0), (-30.0, -13.0)),
+            ((14.0, -28.0), (15.0, 2.0)),
+        ):
+            with self.subTest(start=start, target=target):
+                path = planner.plan_path(start, target)
+                self.assertGreater(len(path), 1)
+                self.assertEqual(path[-1], RouteWaypoint(*target, 'target'))
+                self._assert_path_avoids_obstacles('memorial_place', start, path)
+
+    def test_flower_garden_cliffs_and_beach_rocks_detour_while_shallows_stay_direct(
+        self,
+    ) -> None:
+        flower = get_route_planner('flower_garden')
+        for start, target in (((0.0, 0.0), (16.0, -2.0)), ((0.0, 0.0), (-8.0, 5.0))):
+            with self.subTest(area='flower_garden', start=start, target=target):
+                path = flower.plan_path(start, target)
+                self.assertGreater(len(path), 1)
+                self.assertEqual(path[-1], RouteWaypoint(*target, 'target'))
+                self._assert_path_avoids_obstacles('flower_garden', start, path)
+        beach = get_route_planner('beach')
+        rock_path = beach.plan_path((0.0, 0.0), (-5.0, 26.0))
+        self.assertGreater(len(rock_path), 1)
+        self.assertEqual(rock_path[-1], RouteWaypoint(-5.0, 26.0, 'target'))
+        self._assert_path_avoids_obstacles('beach', (0.0, 0.0), rock_path)
+        self.assertEqual(
+            beach.plan_path((-25.0, 8.0), (-1.0, -20.0)),
+            (RouteWaypoint(-1.0, -20.0, 'target'),),
+        )
+
+    def test_order_harvest_points_uses_detour_path_distance_around_lake(self) -> None:
+        planner = get_route_planner('memorial_place')
+        across_lake = RouteWaypoint(-26.0, -17.0)
+        east_near = RouteWaypoint(3.0, -2.0)
+        self.assertEqual(
+            planner.order_harvest_points((across_lake, east_near), (-10.0, 4.0)),
+            (east_near, across_lake),
+        )

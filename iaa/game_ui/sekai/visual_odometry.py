@@ -68,10 +68,10 @@ def build_vo_mask(
     mask = np.full((height, width), 255, dtype=np.uint8)
     for x1, y1, x2, y2 in (
         (0, 0, 150, 115),
-        (760, 0, 1280, 115),
+        (740, 0, 1280, 115),
         (1170, 0, 1280, 480),
         (0, 300, 380, 720),
-        (860, 440, 1280, 720),
+        (840, 460, 1280, 720),
         (560, 280, 720, 460),
         (0, 0, 1280, 20),
         (0, 700, 1280, 720),
@@ -109,7 +109,7 @@ def _lk_track(
         points,
         None,
         winSize=(31, 31),
-        maxLevel=4,
+        maxLevel=5,
         criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.03),
     )
 

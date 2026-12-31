@@ -131,10 +131,13 @@ _BRIDGE_ARRIVAL_PX = 30.0
 _TARGET_ARRIVAL_PX = 36.0
 _NEAR_RECOVERY_PX = 220.0
 _NO_PROGRESS_UNSTUCK_SEC = 3.5
-_MICRO_SEARCH_TIMEOUT_SEC = 3.2
+_MICRO_SEARCH_TIMEOUT_SEC = 4.5
 _HARVEST_TIMEOUT_SEC = 12.0
 _LOOT_TIMEOUT_SEC = 15.0
 _LOOT_SWEEP_SEC = 4.3
+_LOOT_SWEEP_WALK_SEC = 7.0
+_LOOT_SWEEP_ARRIVAL_PX = 35.0
+_LOOT_SWEEP_WAYPOINT_TIMEOUT_SEC = 1.2
 _LOOT_VERIFY_SEC = 0.45
 _REWARD_BANNER_TIMEOUT_SEC = 8.0
 _REWARD_BANNER_POLL_SEC = 0.25
@@ -168,6 +171,7 @@ class PoseEstimator:
     world_xz: WorldPoint
     raw_path_px: float = 0.0
     accepted_path_px: float = 0.0
+    unanchored_path_px: float = 0.0
     status: PoseStatus = 'TRACKING'
     low_confidence_since: float | None = None
     low_confidence_count: int = 0
@@ -209,12 +213,16 @@ class PoseEstimator:
         wx, wz = spec.screen_delta_to_world_delta(dx, dy)
         position = self.world_xz[0] + wx, self.world_xz[1] + wz
         accepted_path = self.accepted_path_px + step
-        if not all(isfinite(value) for value in (*position, accepted_path)):
+        unanchored_path = self.unanchored_path_px + step
+        if not all(
+            isfinite(value) for value in (*position, accepted_path, unanchored_path)
+        ):
             self.note_unreliable(now, immediate=True)
             return False
         if commit:
             self.world_xz = position
             self.accepted_path_px = accepted_path
+            self.unanchored_path_px = unanchored_path
         self.status = 'TRACKING'
         self.low_confidence_since = None
         self.low_confidence_count = 0
@@ -236,7 +244,7 @@ class PoseEstimator:
     def reset_at_spawn(self, vo: VisualOdometry, spec: SiteCoordinateSpec) -> None:
         vo.reset(0.0, 0.0)
         self.world_xz = spec.spawn_x, spec.spawn_z
-        self.raw_path_px = self.accepted_path_px = 0.0
+        self.raw_path_px = self.accepted_path_px = self.unanchored_path_px = 0.0
         self.status = 'TRACKING'
         self.low_confidence_since = None
         self.low_confidence_count = 0
@@ -261,6 +269,7 @@ class LootSession:
     deadline: float
     quiet_since: float | None = None
     sweep_deadline: float | None = None
+    waypoint_started: float | None = None
     result: LootResult = 'PENDING'
     settled: bool = False
 
@@ -291,7 +300,7 @@ class BlockedEdge:
     ) -> bool:
         return (
             now < self.expires_at
-            and hypot(*_subtract(position_px, self.origin_px)) <= 120.0
+            and hypot(*_subtract(position_px, self.origin_px)) <= 85.0
             and _dot(self.direction, direction) >= cos(radians(30.0))
         )
 
@@ -310,6 +319,7 @@ class _MotionSample:
 class _Search:
     origin_px: WorldPoint
     deadline: float
+    base_angle: float = 0.0
     index: int = 0
     leg_deadline: float | None = None
 
@@ -496,6 +506,12 @@ class _GatherRun:
         self._next_sample_at = 0.0
         self._invalid_frames = 0
         self._odometry_recalibrations = 0
+        self._sprint_on = False
+        self._sprint_downgraded = False
+        self._pose_suspect_count = 0
+        self._last_net_vec: WorldPoint = (0.0, 0.0)
+        self._consecutive_timeouts = 0
+        self._drift_recalibrate_requested = False
 
     @property
     def _allow_travel(self) -> bool:
@@ -712,6 +728,11 @@ class _GatherRun:
         self._reference_needed = False
         self._recovery = None
         self._roi_retry_at = 0.0
+        self._sprint_on = False
+        self._pose_suspect_count = 0
+        self._last_net_vec = (0.0, 0.0)
+        self._consecutive_timeouts = 0
+        self._drift_recalibrate_requested = False
         self._reset_progress()
         if self._timed_out():
             return 'EXIT'
@@ -736,16 +757,28 @@ class _GatherRun:
             frame = device.screenshot()
             if self._timed_out():
                 return 'EXIT'
-            if _is_valid_frame(frame) and not is_sprint_active(frame):
-                self._tap_safe(_SPRINT_CENTER)
+            if _is_valid_frame(frame):
+                active = is_sprint_active(frame)
+                if self._sprint_downgraded:
+                    if active:
+                        self._tap_safe(_SPRINT_CENTER)
+                    self._sprint_on = False
+                else:
+                    if not active:
+                        self._tap_safe(_SPRINT_CENTER)
+                    self._sprint_on = True
         if self._joy is None and self._remaining:
             self._joy = Joystick(input_manager=self._input)
         return 'PLAN_NEXT'
 
-    def _can_reenter(self) -> bool:
+    def _can_reenter(self, *, allow_tracking: bool = False) -> bool:
         return (
             self._allow_travel
-            and self._pose.status == 'LOST'
+            and (
+                allow_tracking
+                or self._pose.status == 'LOST'
+                or self._drift_recalibrate_requested
+            )
             and self._odometry_recalibrations < _MAX_ISLAND_REENTRIES
             and self._deadline - monotonic()
             >= _REENTRY_TRAVEL_SEC + _HARVEST_TIMEOUT_SEC + _LOOT_TIMEOUT_SEC
@@ -755,12 +788,16 @@ class _GatherRun:
         if not self._allow_travel:
             return self._guard_state('RECALIBRATE')
         if not self._can_reenter():
+            self._drift_recalibrate_requested = False
             return self._abort('odometry_lost')
         self._release_contacts()
         if not self._confirm_travel_frame('RECALIBRATE'):
+            self._drift_recalibrate_requested = False
             return 'EXIT'
         if not self._can_reenter():
+            self._drift_recalibrate_requested = False
             return self._abort('odometry_lost')
+        self._drift_recalibrate_requested = False
         self._odometry_recalibrations += 1
         self._event('RECALIBRATE', 'consume_island_reentry')
         remaining = self._deadline - monotonic()
@@ -941,6 +978,8 @@ class _GatherRun:
                 self._loot.sweep_deadline = min(
                     self._loot.deadline, self._loot.sweep_deadline + stopped_for
                 )
+                if self._loot.waypoint_started is not None:
+                    self._loot.waypoint_started += stopped_for
         seeded = self._seed_reference(frame)
         self._event(
             state, 'banner_reference_seeded' if seeded else 'banner_reference_failed'
@@ -1007,6 +1046,8 @@ class _GatherRun:
     ) -> GatherState:
         self._release_contacts()
         self._pose.status = 'SUSPECT'
+        if not require_roi:
+            self._pose_suspect_count += 1
         self._recovery = _Recovery(state, require_roi)
         self._event('LOCAL_RECOVER', 'roi_unknown' if require_roi else 'pose_suspect')
         return 'LOCAL_RECOVER'
@@ -1071,9 +1112,20 @@ class _GatherRun:
     def _finish_recovery(self, recovery: _Recovery, reason: str) -> GatherState:
         self._stop_motion()
         self._reset_progress()
+        self._last_net_vec = (0.0, 0.0)
         self._recovery = None
         self._pose.status = 'TRACKING'
         self._event(recovery.resume, reason)
+        if (
+            not recovery.require_roi
+            and self._config.use_sprint
+            and self._sprint_on
+            and self._pose_suspect_count >= 2
+        ):
+            self._tap_safe(_SPRINT_CENTER)
+            self._sprint_on = False
+            self._sprint_downgraded = True
+            self._event(recovery.resume, 'sprint_downgraded')
         return recovery.resume
 
     def _lose_pose(self) -> GatherState:
@@ -1095,6 +1147,8 @@ class _GatherRun:
     def _defer_target(self, reason: str) -> GatherState:
         self._stop_motion()
         self._event('PLAN_NEXT', reason)
+        if reason in ('seek_deadline', 'micro_search_deadline'):
+            self._consecutive_timeouts += 1
         if self._target is not None and self._attempt is not None:
             attempt = self._attempt
             if monotonic() < self._seek_end and attempt.deferrals == 0:
@@ -1102,6 +1156,15 @@ class _GatherRun:
                 attempt.retry_after = monotonic() + 0.75
                 self._remaining += (self._target,)
         self._clear_target()
+        if (
+            self._consecutive_timeouts >= 3
+            and self._pose.unanchored_path_px >= 6000.0
+            and self._can_reenter(allow_tracking=True)
+        ):
+            self._consecutive_timeouts = 0
+            self._drift_recalibrate_requested = True
+            self._event('RECALIBRATE', 'high_drift_recalibrate')
+            return 'RECALIBRATE'
         return 'PLAN_NEXT'
 
     def _plan_next(self) -> GatherState:
@@ -1229,20 +1292,45 @@ class _GatherRun:
         position = self._pose.world_xz
         xz = target.x, target.z
         distance = hypot(*_subtract(xz, position))
-        radius = 2.2 if self._pose.low_confidence_count == 0 else 1.65
-        if distance > radius + 1e-9 or not self._same_side(xz):
-            return None
+        base_radius = min(3.8, 2.5 + 0.00025 * self._pose.unanchored_path_px)
+        radius = (
+            base_radius if self._pose.low_confidence_count == 0 else base_radius * 0.85
+        )
         group = self._button_group(target.fixture_kind)
-        key = _point_key(target)
-        if any(
-            _point_key(other) != key
-            and _point_key(other) not in self._harvested_keys
-            and self._button_group(other.fixture_kind) == group
-            and self._same_side((other.x, other.z))
-            and hypot(*_subtract((other.x, other.z), position)) + 1e-6 < distance
-            for other in self._scene_fixtures
-        ):
+        candidates: list[tuple[float, HarvestPoint]] = []
+        if distance <= radius + 1e-9 and self._same_side(xz):
+            candidates.append((distance, target))
+        remaining_same_group_keys: set[_TargetKey] = set()
+        for other in self._remaining:
+            other_key = _point_key(other)
+            if (
+                other_key in self._harvested_keys
+                or other.fixture_kind in self._ignored_kinds
+                or self._button_group(other.fixture_kind) != group
+                or not self._same_side((other.x, other.z))
+            ):
+                continue
+            remaining_same_group_keys.add(other_key)
+            other_dist = hypot(*_subtract((other.x, other.z), position))
+            if other_dist <= radius + 1e-9 and other_dist + 1e-6 < distance:
+                candidates.append((other_dist, other))
+        if not candidates:
             return None
+        best_dist, best_target = min(candidates, key=lambda item: item[0])
+        best_key = _point_key(best_target)
+        for other in self._scene_fixtures:
+            other_key = _point_key(other)
+            if (
+                other_key == best_key
+                or other_key in self._harvested_keys
+                or other_key in remaining_same_group_keys
+                or self._button_group(other.fixture_kind) != group
+                or not self._same_side((other.x, other.z))
+            ):
+                continue
+            other_dist = hypot(*_subtract((other.x, other.z), position))
+            if other_dist < 1.1 and best_dist - other_dist >= 0.8:
+                return None
         interact = R.MySekai.Interact
         match group:
             case 'axe':
@@ -1252,7 +1340,31 @@ class _GatherRun:
             case 'hand':
                 prefab = interact.ButtonHand
         button = prefab.find()
-        return None if button is None else (prefab, button)
+        if button is None:
+            return None
+        if best_key != _point_key(target):
+            prev_key = _point_key(target)
+            self._remaining = tuple(
+                point for point in self._remaining if _point_key(point) != best_key
+            )
+            if all(_point_key(point) != prev_key for point in self._remaining):
+                self._remaining += (target,)
+            self._target = best_target
+            now = monotonic()
+            attempt = self._attempts.get(best_key)
+            if attempt is None:
+                length = self._planner.estimate_path_px(
+                    self._pose.world_xz, (best_target.x, best_target.z)
+                )
+                attempt = TargetAttempt(
+                    now + max(12.0, min(22.0, 10.0 + 1.6 * length / 250.0))
+                )
+                self._attempts[best_key] = attempt
+            self._attempt = attempt
+            self._search = None
+            self._escape = None
+            self._event('NAVIGATE_TO_POINT', 'opportunistic_target_switch')
+        return prefab, button
 
     def _hit_button(self, angle: float) -> GatherState:
         self._approach_angle = angle
@@ -1335,6 +1447,7 @@ class _GatherRun:
         self._best_dist = inf
         self._progress_at = self._straight_since = self._unknown_since = None
         self._last_observation = None
+        self._last_net_vec = (0.0, 0.0)
         self._motion_window.clear()
         self._stuck.reset()
 
@@ -1373,6 +1486,11 @@ class _GatherRun:
             and self._motion_window[0].end <= now - _MOTION_WINDOW_SEC
         ):
             self._motion_window.popleft()
+        if self._motion_window:
+            self._last_net_vec = (
+                sum(sample.delta[0] for sample in self._motion_window),
+                sum(sample.delta[1] for sample in self._motion_window),
+            )
         measure = self._stuck.update(frame, is_moving=self._moving, now=now)
         if not self._moving:
             return False
@@ -1390,17 +1508,14 @@ class _GatherRun:
             return False
         elapsed = motion[-1].end - motion[0].start
         path = sum(hypot(*sample.delta) for sample in motion)
-        net = hypot(
-            sum(sample.delta[0] for sample in motion),
-            sum(sample.delta[1] for sample in motion),
-        )
+        net = hypot(*self._last_net_vec)
         gain = motion[0].before_distance - motion[-1].after_distance
         scale = max(path, 1.0)
         speed, efficiency = gain / elapsed, gain / scale
         alignment = (
             sum(_dot(sample.delta, sample.direction) for sample in motion) / scale
         )
-        reference_speed = 450.0 if self._config.use_sprint else 260.0
+        reference_speed = 450.0 if self._sprint_on else 260.0
         return (
             measure.is_stuck
             or speed < 0.10 * reference_speed
@@ -1412,7 +1527,7 @@ class _GatherRun:
     def _record_block(self) -> None:
         self._edges.append(
             BlockedEdge(
-                self._position_px, _direction(self._last_angle), monotonic() + 45.0
+                self._position_px, _direction(self._last_angle), monotonic() + 18.0
             )
         )
         self._event('NAVIGATE_TO_POINT', 'blocked_edge')
@@ -1422,6 +1537,7 @@ class _GatherRun:
         self._search = _Search(
             self._position_px,
             min(self._seek_end, monotonic() + _MICRO_SEARCH_TIMEOUT_SEC),
+            self._last_angle,
         )
         return 'MICRO_SEARCH'
 
@@ -1436,17 +1552,18 @@ class _GatherRun:
         now = monotonic()
         if now >= search.deadline:
             return self._defer_target('micro_search_deadline')
-        angles = (225.0, 45.0, 315.0, 135.0, 270.0, 90.0, 180.0, 0.0)
-        while search.index < len(angles):
-            ux, uy = _direction(angles[search.index])
-            radius = 60.0 + 20.0 * search.index
+        offsets = (0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0)
+        radii = (80.0, 100.0, 120.0, 145.0, 170.0, 195.0, 220.0, 240.0)
+        while search.index < len(offsets):
+            ux, uy = _direction((search.base_angle + offsets[search.index]) % 360.0)
+            radius = radii[search.index]
             endpoint = (
                 search.origin_px[0] + radius * ux,
                 search.origin_px[1] + radius * uy,
             )
             offset = _subtract(endpoint, self._position_px)
             if search.leg_deadline is None:
-                search.leg_deadline = min(search.deadline, now + 0.39)
+                search.leg_deadline = min(search.deadline, now + 0.55)
             if now < search.leg_deadline and hypot(*offset) > 16.0:
                 self._steer(
                     direction_angle_to_point(offset, (0.0, 0.0)), magnitude=0.65
@@ -1462,8 +1579,13 @@ class _GatherRun:
     def _begin_escape(self) -> GatherState:
         self._stop_motion()
         self._unstuck_count += 1
-        self._side_sign *= -1
         angle = self._last_angle
+        cmd_dir = _direction(angle)
+        cross = cmd_dir[0] * self._last_net_vec[1] - cmd_dir[1] * self._last_net_vec[0]
+        if abs(cross) >= 12.0:
+            self._side_sign = 1 if cross < 0.0 else -1
+        else:
+            self._side_sign *= -1
         self._escape = _Escape(
             deque(
                 (
@@ -1638,12 +1760,47 @@ class _GatherRun:
             return 'EXIT'
         loot.receipt = replace(receipt, harvest_confirmed=confirmed)
         loot.deadline = min(loot.deadline, monotonic() + _LOOT_TIMEOUT_SEC)
+        if confirmed and self._target is not None:
+            if self._apply_soft_anchor(self._target):
+                loot.origin_px = self._position_px
+                self._event('LOOT_SETTLE', 'pose_soft_anchored')
         self._event(
             'LOOT_SETTLE', 'harvest_confirmed' if confirmed else 'harvest_unconfirmed'
         )
         if self._pending_exception is not None:
             return 'HANDLE_EXCEPTION'
         return 'LOOT_SETTLE'
+
+    def _apply_soft_anchor(self, target: HarvestPoint) -> bool:
+        pos = self._pose.world_xz
+        target_xz = (target.x, target.z)
+        dx, dz = pos[0] - target_xz[0], pos[1] - target_xz[1]
+        distance = hypot(dx, dz)
+        if distance > 3.0 + 1e-9:
+            return False
+        key = _point_key(target)
+        group = self._button_group(target.fixture_kind)
+        if any(
+            _point_key(other) != key
+            and _point_key(other) not in self._harvested_keys
+            and self._button_group(other.fixture_kind) == group
+            and self._same_side((other.x, other.z))
+            and hypot(other.x - target_xz[0], other.z - target_xz[1]) <= 2.5 + 1e-9
+            for other in self._scene_fixtures
+        ):
+            return False
+        if distance > 0.8:
+            ux, uz = dx / distance, dz / distance
+            anchor_xz = (target_xz[0] + 0.8 * ux, target_xz[1] + 0.8 * uz)
+            corr_x, corr_z = anchor_xz[0] - pos[0], anchor_xz[1] - pos[1]
+            corr_len = hypot(corr_x, corr_z)
+            if corr_len > 1.5:
+                scale = 1.5 / corr_len
+                corr_x *= scale
+                corr_z *= scale
+            self._pose.world_xz = (pos[0] + corr_x, pos[1] + corr_z)
+        self._pose.unanchored_path_px = 0.0
+        return True
 
     def _loot_settle(self) -> GatherState:
         loot = self._loot
@@ -1684,7 +1841,9 @@ class _GatherRun:
         if not self._seed_reference(frame):
             loot.waypoints_px.clear()
             return self._request_recovery('LOOT_SETTLE')
-        loot.sweep_deadline = min(loot.deadline, now + _LOOT_SWEEP_SEC)
+        sweep_budget = _LOOT_SWEEP_SEC if self._sprint_on else _LOOT_SWEEP_WALK_SEC
+        loot.sweep_deadline = min(loot.deadline, now + sweep_budget)
+        loot.waypoint_started = None
         loot.phase = 'LOOT_SWEEP'
         return loot.phase
 
@@ -1694,20 +1853,35 @@ class _GatherRun:
         frame = self._sample('LOOT_SWEEP')
         if isinstance(frame, str):
             return frame
+        now = monotonic()
         while loot.waypoints_px:
             destination = loot.waypoints_px[0]
             offset = _subtract(destination, self._position_px)
-            if hypot(*offset) > 20.0:
-                break
-            loot.waypoints_px.popleft()
+            if hypot(*offset) <= _LOOT_SWEEP_ARRIVAL_PX:
+                loot.waypoints_px.popleft()
+                loot.waypoint_started = None
+                continue
+            if (
+                loot.waypoint_started is not None
+                and now - loot.waypoint_started >= _LOOT_SWEEP_WAYPOINT_TIMEOUT_SEC
+            ):
+                loot.waypoints_px.popleft()
+                loot.waypoint_started = None
+                continue
+            if loot.waypoint_started is None:
+                loot.waypoint_started = now
+            break
         if not loot.waypoints_px:
             self._stop_motion()
             loot.phase = 'LOOT_VERIFY'
             loot.quiet_since = None
             return loot.phase
-        if monotonic() >= loot.sweep_deadline:
+        if now >= loot.sweep_deadline:
             return self._abort('loot_incomplete')
-        self._steer(direction_angle_to_point(offset, (0.0, 0.0)), magnitude=0.60)
+        self._steer(
+            direction_angle_to_point(offset, (0.0, 0.0)),
+            magnitude=0.60 if self._sprint_on else 0.75,
+        )
         self._wait_until(min(loot.sweep_deadline, self._next_sample_at))
         return 'LOOT_SWEEP'
 
@@ -1760,6 +1934,7 @@ class _GatherRun:
                 if receipt.harvest_confirmed:
                     self._harvested_count += 1
                     self._harvested_keys.add(receipt.target_key)
+                    self._consecutive_timeouts = 0
             else:
                 self._unresolved_loot_count += 1
                 self._travel_blocked = True
@@ -1993,7 +2168,6 @@ def run_gather(
             'stamina_empty',
             'timeout',
             'frame_unavailable',
-            'odometry_lost',
         ):
             break
     return results

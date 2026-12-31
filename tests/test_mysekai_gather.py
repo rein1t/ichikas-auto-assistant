@@ -358,7 +358,7 @@ class MySekaiGatherTests(unittest.TestCase):
         self._assert_contacts_released([1, 0, 1])
 
     def test_navigation_early_hit_holds_scaled_contact_before_arrival(self) -> None:
-        target = HarvestPoint(5001, 'weather', -2.2, 0)
+        target = HarvestPoint(5001, 'weather', -2.5, 0)
         self.vo.update.side_effect = [
             self._estimate(pos) for pos in ((0, 0.2), (0, 0), (0, 0))
         ]
@@ -535,13 +535,14 @@ class MySekaiGatherTests(unittest.TestCase):
         self.pickaxe.find.return_value = self.harvest_button
         wood = HarvestPoint(1001, 'wood', -0.5, 0)
         mineral = HarvestPoint(2001, 'mineral', -1, 0)
+        plant = HarvestPoint(4001, 'plant', -2.5, -1)
         exceptions = iter(('tool_broken_axe', 'tool_broken_pickaxe'))
         handler = Mock(return_value=True)
 
         result = self._run(
             wood,
             mineral,
-            self.target,
+            plant,
             exception_detector=lambda frame: next(exceptions, None),
             exception_handler=handler,
         )
@@ -551,7 +552,7 @@ class MySekaiGatherTests(unittest.TestCase):
         self.assertEqual(result.exit_reason, 'completed')
         self.assertEqual(
             [angle for _, _, angle in self._nav_steps()],
-            [self._heading((0, 0), (-2, -1))] * 2,
+            [self._heading((0, 0), (-2.5, -1))] * 2,
         )
         self.axe.find.assert_not_called()
         self.pickaxe.find.assert_not_called()
@@ -567,7 +568,7 @@ class MySekaiGatherTests(unittest.TestCase):
     def test_custom_gather_navigates_to_toolbox_and_refilters_after_tool_failure(
         self,
     ) -> None:
-        toolbox = HarvestPoint(3001, 'toolbox', -2, -1)
+        toolbox = HarvestPoint(3001, 'toolbox', -2.5, -1)
         wood = HarvestPoint(1001, 'wood', -1, 0)
         plant = HarvestPoint(4001, 'plant', 3, 0)
         cases: tuple[tuple[list[MySekaiGatherTarget], bool], ...] = (
@@ -602,7 +603,7 @@ class MySekaiGatherTests(unittest.TestCase):
                 self.assertEqual(result.exit_reason, 'completed')
                 self.assertEqual(
                     [angle for _, _, angle in self._nav_steps()],
-                    [self._heading((0, 0), (-2, -1))] * (2 if broken_axe else 1),
+                    [self._heading((0, 0), (-2.5, -1))] * (2 if broken_axe else 1),
                 )
 
     def test_stamina_empty_and_full_bag_stop_moving_and_return_home(self) -> None:
@@ -774,7 +775,7 @@ class MySekaiGatherTests(unittest.TestCase):
             frame is banner_frame and is_moving, 0, 0, 1.2, True
         )
 
-        result = self._run(self.target)
+        result = self._run(HarvestPoint(4001, 'plant', -2.5, -1))
 
         self.assertEqual(self.input.tap.call_args_list, [call(640, 100)] * 2)
         self.assertGreater(self.vo.update.call_count, 2)
@@ -922,7 +923,6 @@ class MySekaiGatherTests(unittest.TestCase):
             'stamina_empty',
             'timeout',
             'frame_unavailable',
-            'odometry_lost',
         ):
             with self.subTest(reason=reason):
                 first = gather.GatherAreaResult('first_meadow', 0, 0, (), reason)
@@ -1093,7 +1093,7 @@ class MySekaiGatherTests(unittest.TestCase):
             angle for _, angle in groupby(angle for _, _, angle in self.steering)
         ]
         self.assertEqual(len(headings), 8)
-        self.assertLessEqual(self.elapsed, 3.2)
+        self.assertLessEqual(self.elapsed, 4.5)
         self.assertNotIn('HARVEST', self.states)
         self.axe.find.assert_not_called()
         self.assertEqual(self.states[-2:], ['PLAN_NEXT', 'EXIT'])
@@ -1635,7 +1635,7 @@ class MySekaiGatherTests(unittest.TestCase):
         self.hand.find.side_effect = lambda: (
             self.harvest_button
             if started
-            and self.elapsed >= started[0] + 3.2
+            and self.elapsed >= started[0] + 4.5
             and not self._harvest_presses()
             else None
         )
@@ -1688,3 +1688,359 @@ class MySekaiGatherTests(unittest.TestCase):
                 frame = self.frame.copy()
                 cv2.circle(frame, (952, 629), radius, teal, 14)
                 self.assertEqual(gather.is_sprint_active(frame), radius == 48)
+
+    def test_repeated_pose_suspect_downgrades_sprint_and_walk_reference_speed(
+        self,
+    ) -> None:
+        target = HarvestPoint(4001, 'plant', 0.0, -6.0)
+        bad = OdometryUpdate(0, 0, 0, 0, 0, 0, 'None', 0)
+        pos_z = 0.0
+        suspect_phase = 0
+        bad_left = 8
+        last_t = 0.0
+
+        def estimate(frame: np.ndarray) -> OdometryUpdate:
+            nonlocal pos_z, suspect_phase, bad_left, last_t
+            state = self.states[-1]
+            if state == 'LOCAL_RECOVER':
+                return self._estimate((0.0, pos_z))
+            if state == 'NAVIGATE_TO_POINT' and suspect_phase < 2:
+                if bad_left > 0:
+                    bad_left -= 1
+                    return bad
+                suspect_phase += 1
+                if suspect_phase < 2:
+                    bad_left = 8
+                last_t = self.elapsed
+                return self._estimate((0.0, pos_z))
+            dt = max(0.0, self.elapsed - last_t)
+            last_t = self.elapsed
+            step_px = 260.0 * dt
+            _, dz = self.spec.screen_delta_to_world_delta(step_px, 0.0)
+            pos_z = max(-6.0, pos_z + dz)
+            return self._estimate((0.0, pos_z))
+
+        self.vo.update.side_effect = estimate
+        self.hand.find.side_effect = lambda: (
+            self.harvest_button
+            if abs(pos_z - target.z) <= 1.5 and not self._harvest_presses()
+            else None
+        )
+        result = self._run(
+            target,
+            config=MySekaiConfig(gather_filter='all', use_sprint=True),
+        )
+        self.assertEqual(
+            self.input.tap.call_args_list, [call(952, 629), call(952, 629)]
+        )
+        self.assertEqual(result.unstuck_count, 0)
+        self.assertEqual(result.harvested_count, 1)
+
+    def test_oblique_wall_slide_unstuck_strafes_along_slide_tangent(self) -> None:
+        target = HarvestPoint(4001, 'plant', 0.0, -8.0)
+        slide_x = 0.0
+        slide_z = 0.0
+        steps = 0
+
+        def estimate(frame: np.ndarray) -> OdometryUpdate:
+            nonlocal slide_x, slide_z, steps
+            if self.states[-1] == 'NAVIGATE_TO_POINT' and self.steering:
+                steps += 1
+                dx, dz = self.spec.screen_delta_to_world_delta(6.0, -24.0)
+                slide_x += dx
+                slide_z += dz
+            return self._estimate((slide_x, slide_z))
+
+        self.vo.update.side_effect = estimate
+        result = self._run(target)
+        unstuck_headings = list(
+            dict.fromkeys(
+                angle for state, _, angle in self.steering if state == 'UNSTUCK'
+            )
+        )
+        self.assertGreaterEqual(result.unstuck_count, 1)
+        self.assertGreaterEqual(len(unstuck_headings), 2)
+        self.assertAlmostEqual(unstuck_headings[1], 90.0, delta=15.0)
+
+    def test_tolerant_hit_and_opportunistic_switch_ignore_distant_plant(self) -> None:
+        toolbox = HarvestPoint(3001, 'toolbox', 0.0, -12.8)
+        far_plant = HarvestPoint(4001, 'plant', 0.0, -8.0)
+        pos_z = 0.0
+
+        def estimate_tolerant(frame: np.ndarray) -> OdometryUpdate:
+            nonlocal pos_z
+            if self.states[-1] == 'NAVIGATE_TO_POINT' and pos_z > -10.0:
+                pos_z = max(-10.0, pos_z - 2.0)
+            return self._estimate((0.0, pos_z))
+
+        self.vo.update.side_effect = estimate_tolerant
+        self.hand.find.side_effect = lambda: (
+            self.harvest_button
+            if pos_z <= -10.0 and not self._harvest_presses()
+            else None
+        )
+        result = self._run(
+            toolbox,
+            far_plant,
+            config=MySekaiConfig(
+                gather_filter='custom', gather_targets=['toolbox'], use_sprint=False
+            ),
+        )
+        self.assertEqual(result.harvested_count, 1)
+
+        self.elapsed = 0.0
+        self.states.clear()
+        self.steering.clear()
+        self.driver.reset_mock()
+        target_first = HarvestPoint(3003, 'toolbox', 0.0, -3.0)
+        target_side = HarvestPoint(3004, 'toolbox', 3.5, -2.0)
+        self.vo.update.side_effect = [
+            self._estimate((0.0, 0.0)),
+            self._estimate((2.6, -2.0)),
+        ]
+        self.hand.find.side_effect = lambda: (
+            self.harvest_button
+            if self.steering and not self._harvest_presses()
+            else None
+        )
+        result_opp, events = self._debug_run(target_first, target_side)
+        self.assertGreaterEqual(result_opp.harvested_count, 1)
+        self.assertTrue(
+            any(e['reason'] == 'opportunistic_target_switch' for e in events)
+        )
+        self.assertTrue(
+            any(
+                e['reason'] == 'harvest_confirmed' and e['target'][0] == 3004
+                for e in events
+            )
+        )
+
+    def test_soft_anchor_clamps_unambiguous_harvest_and_skips_ambiguous_or_far(
+        self,
+    ) -> None:
+        target = HarvestPoint(3001, 'toolbox', 0.0, -1.8)
+        self._show_single_hand_action()
+        result, events = self._debug_run(target)
+        self.assertEqual(result.harvested_count, 1)
+        anchored = next(
+            (e for e in events if e['reason'] == 'pose_soft_anchored'), None
+        )
+        self.assertIsNotNone(anchored)
+        assert anchored is not None
+        ax, az = anchored['pose']['world_xz']
+        self.assertAlmostEqual(hypot(ax - target.x, az - target.z), 0.8, delta=0.05)
+
+        self.elapsed = 0.0
+        self.states.clear()
+        self.steering.clear()
+        self.driver.reset_mock()
+        neighbor = HarvestPoint(4002, 'plant', 0.0, -3.5)
+        self._show_single_hand_action()
+        _, ambiguous_events = self._debug_run(target, neighbor)
+        self.assertFalse(
+            any(e['reason'] == 'pose_soft_anchored' for e in ambiguous_events)
+        )
+
+        self.elapsed = 0.0
+        self.states.clear()
+        self.steering.clear()
+        self.driver.reset_mock()
+        far_target = HarvestPoint(3005, 'toolbox', 0.0, -15.2)
+        pos_z = 0.0
+
+        def estimate_far(frame: np.ndarray) -> OdometryUpdate:
+            nonlocal pos_z
+            if self.states[-1] == 'NAVIGATE_TO_POINT' and pos_z > -12.0:
+                pos_z = max(-12.0, pos_z - 3.0)
+            return self._estimate((0.0, pos_z))
+
+        self.vo.update.side_effect = estimate_far
+        self.hand.find.side_effect = lambda: (
+            self.harvest_button
+            if pos_z <= -12.0 and not self._harvest_presses()
+            else None
+        )
+        _, far_events = self._debug_run(far_target)
+        self.assertFalse(any(e['reason'] == 'pose_soft_anchored' for e in far_events))
+
+    def test_consecutive_timeouts_with_high_unanchored_mileage_triggers_single_recalibrate(
+        self,
+    ) -> None:
+        targets = (
+            HarvestPoint(4001, 'plant', 0.0, 0.0),
+            HarvestPoint(4002, 'plant', 0.0, -0.5),
+            HarvestPoint(4003, 'plant', 0.0, -1.0),
+            HarvestPoint(4004, 'plant', 0.0, -1.5),
+            HarvestPoint(4005, 'plant', 0.0, -2.0),
+            HarvestPoint(4006, 'plant', 0.0, -2.5),
+        )
+        steps = 0
+
+        def estimate_drift(frame: np.ndarray) -> OdometryUpdate:
+            nonlocal steps
+            steps += 1
+            z = -1.0 if steps % 2 else 0.0
+            return self._estimate((0.0, z))
+
+        self.vo.update.side_effect = estimate_drift
+        _, events = self._debug_run(*targets)
+        self.assertEqual(self.enter.call_count, 2)
+        self.assertEqual(
+            sum(e['reason'] == 'high_drift_recalibrate' for e in events), 1
+        )
+
+        self.elapsed = 0.0
+        self.states.clear()
+        self.steering.clear()
+        self.driver.reset_mock()
+        self.enter.reset_mock()
+        self.sweep_speed = 0.0
+        self._show_single_hand_action()
+        blocked_result = self._run(HarvestPoint(4010, 'plant', 0.0, 0.0))
+        self.assertEqual(blocked_result.exit_reason, 'loot_incomplete')
+        self.assertFalse(blocked_result.allow_travel)
+        self.assertEqual(self.enter.call_count, 1)
+
+    def test_recalibrate_reentry_preserves_sprint_downgrade(self) -> None:
+        teal_frame = self.frame.copy()
+        cv2.circle(teal_frame, (952, 629), 48, (230, 220, 0), 14)
+        try:
+            for reentry_sprint_active, expected_taps in ((False, 2), (True, 3)):
+                with self.subTest(reentry_sprint_active=reentry_sprint_active):
+                    self.elapsed = 0.0
+                    self.states.clear()
+                    self.steering.clear()
+                    self.driver.reset_mock()
+                    self.enter.reset_mock()
+                    self.input.tap.reset_mock()
+                    target = HarvestPoint(4001, 'plant', 0.0, -6.0)
+                    bad = OdometryUpdate(0, 0, 0, 0, 0, 0, 'None', 0)
+                    pos_z = 0.0
+                    suspect_phase = 0
+                    bad_left = 8
+                    last_t = 0.0
+                    reentered = False
+
+                    def screenshot() -> np.ndarray:
+                        if reentry_sprint_active and self.enter.call_count >= 2:
+                            return teal_frame
+                        return self.frame
+
+                    def estimate(frame: np.ndarray) -> OdometryUpdate:
+                        nonlocal pos_z, suspect_phase, bad_left, last_t, reentered
+                        state = self.states[-1]
+                        if self.enter.call_count >= 2 and not reentered:
+                            reentered = True
+                            pos_z = 0.0
+                            last_t = self.elapsed
+                        if state == 'LOCAL_RECOVER':
+                            if suspect_phase < 2:
+                                return self._estimate((0.0, pos_z))
+                            return bad
+                        if state == 'NAVIGATE_TO_POINT' and self.enter.call_count == 1:
+                            if bad_left > 0:
+                                bad_left -= 1
+                                return bad
+                            suspect_phase += 1
+                            bad_left = 8
+                            return self._estimate((0.0, pos_z))
+                        dt = max(0.0, self.elapsed - last_t)
+                        last_t = self.elapsed
+                        step_px = 260.0 * dt
+                        _, dz = self.spec.screen_delta_to_world_delta(step_px, 0.0)
+                        pos_z = max(-6.0, pos_z + dz)
+                        return self._estimate((0.0, pos_z))
+
+                    self.device.screenshot.side_effect = screenshot
+                    self.vo.update.side_effect = estimate
+                    self.hand.find.side_effect = lambda: (
+                        self.harvest_button
+                        if reentered
+                        and abs(pos_z - target.z) <= 1.5
+                        and not self._harvest_presses()
+                        else None
+                    )
+                    result = self._run(
+                        target,
+                        config=MySekaiConfig(gather_filter='all', use_sprint=True),
+                    )
+                    self.assertEqual(self.enter.call_count, 2)
+                    self.assertEqual(
+                        self.input.tap.call_args_list,
+                        [call(952, 629)] * expected_taps,
+                    )
+                    self.assertEqual(result.unstuck_count, 0)
+                    self.assertEqual(result.harvested_count, 1)
+        finally:
+            self.device.screenshot.side_effect = None
+            self.device.screenshot.return_value = self.frame
+
+    def test_odometry_lost_with_allow_travel_continues_to_next_island(self) -> None:
+        config = MySekaiConfig(gather_areas=['beach', 'flower_garden'])
+        first = gather.GatherAreaResult(
+            'beach', 0, 0, (), 'odometry_lost', allow_travel=True
+        )
+        second = gather.GatherAreaResult(
+            'flower_garden', 1, 0, (), 'completed', allow_travel=True
+        )
+        with patch.object(
+            gather, 'run_gather_area', side_effect=[first, second]
+        ) as run_area:
+            self.assertEqual(gather.run_gather(config, snapshot=None), [first, second])
+        self.assertEqual(run_area.call_count, 2)
+        self.assertEqual(
+            [call_args.args[1] for call_args in run_area.call_args_list],
+            ['beach', 'flower_garden'],
+        )
+
+    def test_walk_mode_loot_sweep_uses_higher_magnitude_and_walk_budget(self) -> None:
+        self.sweep_speed = 30.0
+        self._show_single_hand_action()
+        result = self._run(
+            HarvestPoint(4001, 'plant', 0.0, 0.0),
+            config=MySekaiConfig(gather_filter='all', use_sprint=False),
+        )
+        sweep_times = [t for state, t, _ in self.steering if state == 'LOOT_SWEEP']
+        sweep_magnitudes = [
+            call_args.kwargs.get('magnitude', 1.0)
+            for (state, _, _), call_args in zip(
+                self.steering, self.joystick_steer.call_args_list
+            )
+            if state == 'LOOT_SWEEP'
+        ]
+        self.assertEqual(result.exit_reason, 'completed')
+        self.assertTrue(result.allow_travel)
+        self.assertEqual(result.harvested_count, 1)
+        self.assertIn('LOOT_VERIFY', self.states)
+        self.assertTrue(sweep_times)
+        self.assertGreater(max(sweep_times) - min(sweep_times), 4.3)
+        self.assertTrue(all(mag == 0.75 for mag in sweep_magnitudes))
+
+    def test_loot_sweep_skips_blocked_waypoint_and_completes_remaining_sweep(
+        self,
+    ) -> None:
+        self._show_single_hand_action()
+        blocked_until: float | None = None
+        orig_steer = self.joystick_steer.side_effect
+
+        def block_first_waypoint(angle: float, *, magnitude: float = 1.0) -> None:
+            nonlocal blocked_until
+            if self.states[-1] == 'LOOT_SWEEP':
+                if blocked_until is None:
+                    blocked_until = self.elapsed + 1.35
+                self.sweep_speed = 0.0 if self.elapsed < blocked_until else 165.0
+            orig_steer(angle, magnitude=magnitude)
+
+        try:
+            self.joystick_steer.side_effect = block_first_waypoint
+            result = self._run(
+                HarvestPoint(4001, 'plant', 0.0, 0.0),
+                config=MySekaiConfig(gather_filter='all', use_sprint=False),
+            )
+        finally:
+            self.joystick_steer.side_effect = orig_steer
+            self.sweep_speed = 165.0
+        self.assertEqual(result.exit_reason, 'completed')
+        self.assertTrue(result.allow_travel)
+        self.assertEqual(result.harvested_count, 1)
+        self.assertIn('LOOT_VERIFY', self.states)

@@ -76,10 +76,10 @@ class VisualOdometryTests(unittest.TestCase):
     def test_vo_mask_matches_calibrated_exclusions_at_two_sizes(self) -> None:
         expected = np.full((720, 1280), 255, dtype=np.uint8)
         expected[:115, :150] = 0
-        expected[:115, 760:] = 0
+        expected[:115, 740:] = 0
         expected[:480, 1170:] = 0
         expected[300:, :380] = 0
-        expected[440:, 860:] = 0
+        expected[460:, 840:] = 0
         expected[280:460, 560:720] = 0
         expected[:20] = expected[-20:] = 0
         expected[:, :20] = expected[:, -20:] = 0

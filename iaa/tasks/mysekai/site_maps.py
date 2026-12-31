@@ -1,7 +1,8 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
+from heapq import heappop, heappush
 from itertools import pairwise
-from math import dist, hypot, isfinite
+from math import hypot, inf, isfinite
 from typing import Literal, Protocol, TypeVar
 
 from iaa.config.schemas import MySekaiGatherArea
@@ -42,6 +43,8 @@ class SiteCoordinateSpec:
     barrier_boundary: tuple[WorldPoint, ...] = ()
     bridge_positive: RouteWaypoint | None = None
     bridge_negative: RouteWaypoint | None = None
+    obstacles: tuple[tuple[WorldPoint, ...], ...] = ()
+    nav_waypoints: tuple[RouteWaypoint, ...] = ()
 
     def __post_init__(self) -> None:
         if not all(
@@ -79,6 +82,15 @@ class SiteCoordinateSpec:
         for previous, current in pairwise(self.barrier_boundary):
             if previous[query_index] >= current[query_index]:
                 raise ValueError(f'屏障控制点的 {query_axis} 坐标必须严格递增。')
+        for polygon in self.obstacles:
+            if len(polygon) < 3:
+                raise ValueError('禁行多边形至少需要 3 个顶点。')
+            for x, z in polygon:
+                if not (isfinite(x) and isfinite(z)):
+                    raise ValueError('禁行多边形顶点的坐标必须为有限数值。')
+        for waypoint in self.nav_waypoints:
+            if not (isfinite(waypoint.x) and isfinite(waypoint.z)):
+                raise ValueError('导航航点的坐标必须为有限数值。')
 
     def barrier_limit_at(self, coord: float) -> float | None:
         if not isfinite(coord):
@@ -189,6 +201,17 @@ SITE_SPECS: dict[GatherAreaId, SiteCoordinateSpec] = {
         m_xz=48.55,
         m_yx=39.20,
         m_yz=-110.44,
+        obstacles=(((-4.5, 18.0), (0.5, 18.0), (0.5, 24.5), (-4.5, 24.5)),),
+        nav_waypoints=(
+            RouteWaypoint(-8.0, 21.0, 'nav'),
+            RouteWaypoint(2.5, 23.0, 'nav'),
+            RouteWaypoint(3.5, 22.0, 'nav'),
+            RouteWaypoint(12.0, 14.0, 'nav'),
+            RouteWaypoint(-14.0, 14.0, 'nav'),
+            RouteWaypoint(-16.0, 0.0, 'nav'),
+            RouteWaypoint(13.0, 0.0, 'nav'),
+            RouteWaypoint(0.0, -13.0, 'nav'),
+        ),
     ),
     'flower_garden': SiteCoordinateSpec(
         site_id=7,
@@ -202,6 +225,27 @@ SITE_SPECS: dict[GatherAreaId, SiteCoordinateSpec] = {
         barrier_boundary=((-25.0, -6.0), (25.0, -6.0)),
         bridge_positive=RouteWaypoint(0.0, -1.5, 'bridge_south'),
         bridge_negative=RouteWaypoint(0.0, -11.0, 'bridge_north'),
+        obstacles=(
+            ((1.5, -5.5), (14.5, -5.5), (14.5, -3.5), (8.0, 5.5), (1.5, -2.5)),
+            ((-15.5, -5.5), (-1.5, -5.5), (-1.5, -2.5), (-7.0, 5.2), (-13.5, 1.5)),
+            ((-9.0, -9.5), (-1.5, -9.5), (-1.5, -10.8), (-5.5, -11.5), (-9.0, -11.0)),
+            ((1.5, -9.5), (10.0, -9.5), (10.0, -11.0), (5.5, -11.5), (1.5, -10.8)),
+        ),
+        nav_waypoints=(
+            RouteWaypoint(0.0, 2.0, 'nav'),
+            RouteWaypoint(0.0, 8.0, 'nav'),
+            RouteWaypoint(7.5, 8.5, 'nav'),
+            RouteWaypoint(14.0, 7.0, 'nav'),
+            RouteWaypoint(15.5, 1.0, 'nav'),
+            RouteWaypoint(-5.0, 7.0, 'nav'),
+            RouteWaypoint(-12.5, 6.0, 'nav'),
+            RouteWaypoint(-14.5, 11.0, 'nav'),
+            RouteWaypoint(10.0, 14.0, 'nav'),
+            RouteWaypoint(0.0, -14.5, 'nav'),
+            RouteWaypoint(-6.0, -16.0, 'nav'),
+            RouteWaypoint(6.0, -16.0, 'nav'),
+            RouteWaypoint(0.0, -21.0, 'nav'),
+        ),
     ),
     'memorial_place': SiteCoordinateSpec(
         site_id=8,
@@ -211,6 +255,41 @@ SITE_SPECS: dict[GatherAreaId, SiteCoordinateSpec] = {
         m_xz=66.96,
         m_yx=51.07,
         m_yz=-104.67,
+        obstacles=(
+            (
+                (-35.0, 20.0),
+                (8.0, 20.0),
+                (5.0, 17.5),
+                (-1.0, 16.5),
+                (-7.5, 16.5),
+                (-11.5, 13.5),
+                (-15.5, 8.5),
+                (-16.5, 3.0),
+                (-15.5, -1.0),
+                (-16.0, -5.5),
+                (-19.5, -9.5),
+                (-24.5, -12.5),
+                (-29.5, -9.5),
+                (-35.0, -5.0),
+            ),
+            ((12.5, -16.5), (18.5, -16.5), (18.5, -26.5), (12.5, -26.5)),
+            ((16.5, -3.5), (21.0, -3.5), (21.0, 8.0), (16.5, 8.0)),
+        ),
+        nav_waypoints=(
+            RouteWaypoint(0.0, 0.0, 'nav'),
+            RouteWaypoint(0.0, 11.0, 'nav'),
+            RouteWaypoint(-8.5, 10.5, 'nav'),
+            RouteWaypoint(-11.0, 0.0, 'nav'),
+            RouteWaypoint(-12.5, -10.5, 'nav'),
+            RouteWaypoint(-19.0, -14.0, 'nav'),
+            RouteWaypoint(-21.0, -14.5, 'nav'),
+            RouteWaypoint(-25.5, -14.5, 'nav'),
+            RouteWaypoint(0.0, -11.0, 'nav'),
+            RouteWaypoint(9.5, -12.0, 'nav'),
+            RouteWaypoint(10.5, 2.0, 'nav'),
+            RouteWaypoint(10.0, 12.0, 'nav'),
+            RouteWaypoint(5.0, -23.0, 'nav'),
+        ),
     ),
 }
 
@@ -226,6 +305,92 @@ class _LocatedPoint(Protocol):
 _Point = TypeVar('_Point', bound=_LocatedPoint)
 
 
+def _orient(a: WorldPoint, b: WorldPoint, c: WorldPoint) -> float:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _point_on_segment(p: WorldPoint, a: WorldPoint, b: WorldPoint) -> bool:
+    if abs(_orient(a, b, p)) > 1e-9:
+        return False
+    return (
+        min(a[0], b[0]) - 1e-9 <= p[0] <= max(a[0], b[0]) + 1e-9
+        and min(a[1], b[1]) - 1e-9 <= p[1] <= max(a[1], b[1]) + 1e-9
+    )
+
+
+def _segments_intersect(
+    a: WorldPoint, b: WorldPoint, c: WorldPoint, d: WorldPoint
+) -> bool:
+    if (
+        max(a[0], b[0]) < min(c[0], d[0]) - 1e-9
+        or max(c[0], d[0]) < min(a[0], b[0]) - 1e-9
+        or max(a[1], b[1]) < min(c[1], d[1]) - 1e-9
+        or max(c[1], d[1]) < min(a[1], b[1]) - 1e-9
+    ):
+        return False
+    o1 = _orient(a, b, c)
+    o2 = _orient(a, b, d)
+    o3 = _orient(c, d, a)
+    o4 = _orient(c, d, b)
+    if (o1 > 1e-9 and o2 < -1e-9 or o1 < -1e-9 and o2 > 1e-9) and (
+        o3 > 1e-9 and o4 < -1e-9 or o3 < -1e-9 and o4 > 1e-9
+    ):
+        return True
+    return (
+        _point_on_segment(c, a, b)
+        or _point_on_segment(d, a, b)
+        or _point_on_segment(a, c, d)
+        or _point_on_segment(b, c, d)
+    )
+
+
+def _point_in_polygon(point: WorldPoint, polygon: tuple[WorldPoint, ...]) -> bool:
+    px, pz = point
+    inside = False
+    count = len(polygon)
+    for i in range(count):
+        ax, az = polygon[i]
+        bx, bz = polygon[(i + 1) % count]
+        if _point_on_segment(point, (ax, az), (bx, bz)):
+            return True
+        if (az > pz) != (bz > pz):
+            cross_x = ax + (pz - az) * (bx - ax) / (bz - az)
+            if px < cross_x:
+                inside = not inside
+    return inside
+
+
+def _segment_hits_obstacles(
+    a: WorldPoint,
+    b: WorldPoint,
+    obstacles: tuple[tuple[WorldPoint, ...], ...],
+) -> bool:
+    min_x, max_x = min(a[0], b[0]), max(a[0], b[0])
+    min_z, max_z = min(a[1], b[1]), max(a[1], b[1])
+    mid = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
+    for polygon in obstacles:
+        xs = [vertex[0] for vertex in polygon]
+        zs = [vertex[1] for vertex in polygon]
+        if (
+            max_x < min(xs) - 1e-9
+            or min_x > max(xs) + 1e-9
+            or max_z < min(zs) - 1e-9
+            or min_z > max(zs) + 1e-9
+        ):
+            continue
+        if (
+            _point_in_polygon(a, polygon)
+            or _point_in_polygon(b, polygon)
+            or _point_in_polygon(mid, polygon)
+        ):
+            return True
+        count = len(polygon)
+        for i in range(count):
+            if _segments_intersect(a, b, polygon[i], polygon[(i + 1) % count]):
+                return True
+    return False
+
+
 class RoutePlanner:
     def __init__(self, spec: SiteCoordinateSpec) -> None:
         self.spec = spec
@@ -236,34 +401,108 @@ class RoutePlanner:
         limit = self.spec.barrier_limit_at(coord)
         return limit is None or position >= limit
 
+    def _segment_px(self, a: WorldPoint, b: WorldPoint) -> float:
+        ax, ay = self.spec.world_to_screen_offset(*a)
+        bx, by = self.spec.world_to_screen_offset(*b)
+        return hypot(bx - ax, by - ay)
+
     def _same_side_path(
         self, start: WorldPoint, target: RouteWaypoint, *, positive: bool
     ) -> tuple[RouteWaypoint, ...]:
         boundary = self.spec.barrier_boundary
-        if len(boundary) < 2:
+        obstacles = self.spec.obstacles
+        target_point = (target.x, target.z)
+        if len(boundary) < 2 and not obstacles:
             return (target,)
         limit_axis = 0 if self.spec.barrier_axis == 'x' else 1
         query_axis = 1 - limit_axis
         side = 1 if positive else -1
-        target_point = (target.x, target.z)
 
         def segment_is_safe(first: WorldPoint, last: WorldPoint) -> bool:
-            first_coord, last_coord = first[query_axis], last[query_axis]
-            lower, upper = sorted((first_coord, last_coord))
-            for control in boundary:
-                coord = control[query_axis]
-                if lower < coord < upper:
-                    fraction = (coord - first_coord) / (last_coord - first_coord)
-                    position = first[limit_axis] + fraction * (
-                        last[limit_axis] - first[limit_axis]
-                    )
-                    limit = control[limit_axis]
-                    if not (position >= limit if positive else position < limit):
-                        return False
+            if len(boundary) >= 2:
+                first_coord, last_coord = first[query_axis], last[query_axis]
+                lower, upper = sorted((first_coord, last_coord))
+                for control in boundary:
+                    coord = control[query_axis]
+                    if lower < coord < upper:
+                        fraction = (coord - first_coord) / (last_coord - first_coord)
+                        position = first[limit_axis] + fraction * (
+                            last[limit_axis] - first[limit_axis]
+                        )
+                        limit = control[limit_axis]
+                        if not (position >= limit if positive else position < limit):
+                            return False
+            if obstacles and _segment_hits_obstacles(first, last, obstacles):
+                return False
             return True
 
         if segment_is_safe(start, target_point):
             return (target,)
+        if obstacles:
+            waypoints = tuple(
+                wp
+                for wp in self.spec.nav_waypoints
+                if self._is_positive_side((wp.x, wp.z)) == positive
+            )
+            if not waypoints:
+                return (target,)
+            nodes: list[WorldPoint] = [
+                start,
+                *((wp.x, wp.z) for wp in waypoints),
+                target_point,
+            ]
+            n = len(nodes)
+            goal = n - 1
+            adj: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+            for i in range(n):
+                for j in range(i + 1, n):
+                    if segment_is_safe(nodes[i], nodes[j]):
+                        weight = self._segment_px(nodes[i], nodes[j])
+                        adj[i].append((j, weight))
+                        adj[j].append((i, weight))
+            if not adj[0]:
+                nearest = sorted(
+                    range(1, goal),
+                    key=lambda idx: self._segment_px(start, nodes[idx]),
+                )[:2]
+                for idx in nearest:
+                    weight = self._segment_px(start, nodes[idx])
+                    adj[0].append((idx, weight))
+                    adj[idx].append((0, weight))
+            if not adj[goal]:
+                nearest = sorted(
+                    range(1, goal),
+                    key=lambda idx: self._segment_px(nodes[idx], target_point),
+                )[:2]
+                for idx in nearest:
+                    weight = self._segment_px(nodes[idx], target_point)
+                    adj[idx].append((goal, weight))
+                    adj[goal].append((idx, weight))
+            distances = [inf] * n
+            previous: list[int | None] = [None] * n
+            distances[0] = 0.0
+            heap: list[tuple[float, int]] = [(0.0, 0)]
+            while heap:
+                cost, node = heappop(heap)
+                if cost > distances[node]:
+                    continue
+                if node == goal:
+                    break
+                for nxt, weight in adj[node]:
+                    candidate = cost + weight
+                    if candidate < distances[nxt]:
+                        distances[nxt] = candidate
+                        previous[nxt] = node
+                        heappush(heap, (candidate, nxt))
+            if previous[goal] is None:
+                return (target,)
+            chain: list[int] = []
+            cursor = previous[goal]
+            while cursor is not None and cursor != 0:
+                chain.append(cursor)
+                cursor = previous[cursor]
+            chain.reverse()
+            return (*(waypoints[idx - 1] for idx in chain), target)
         lower, upper = sorted((start[query_axis], target_point[query_axis]))
         controls = [
             (x + side, z) if limit_axis == 0 else (x, z + side)
@@ -346,7 +585,9 @@ class RoutePlanner:
                 candidates = list(range(len(remaining)))
             index = min(
                 candidates,
-                key=lambda i: dist(current, (remaining[i].x, remaining[i].z)),
+                key=lambda i: self.estimate_path_px(
+                    current, (remaining[i].x, remaining[i].z)
+                ),
             )
             point = remaining.pop(index)
             ordered.append(point)
