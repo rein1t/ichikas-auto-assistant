@@ -1,6 +1,5 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import cache
 from math import isfinite
 from time import monotonic
 from typing import Literal
@@ -15,7 +14,6 @@ from kotonebot.errors import (
     ContextNotInitializedError as KotoneContextNotInitializedError,
 )
 from kotonebot.primitives import Rect
-from numpy.typing import NDArray
 
 from iaa.config.schemas import MySekaiConfig
 from iaa.context import conf, server, task_reporter
@@ -23,9 +21,10 @@ from iaa.definitions.errors import ContextNotInitializedError
 from iaa.game_ui.sekai import Camera, Joystick, StuckDetector
 
 from .. import R
-from ._fragments import at_mysekai_home, at_mysekai_world_map, go_to_mysekai_home
+from . import _fragments as fragments
+from ._fragments import DIALOG_MENU_REGION, go_to_mysekai_home
 from .gather import load_gather_snapshot, run_gather
-from .haruki_source import HarukiSnapshot
+from .haruki_source import HarukiSnapshot, is_snapshot_fresh
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +34,6 @@ SelectRecipeHook = Callable[[ConversionRecipe], bool]
 
 _PATROL_ANGLES = (0, 180, 90, 270, 180, 0, 270, 90)
 _POLL_INTERVAL_SEC = 0.25
-_MENU_CARD_RECTS = (
-    Rect(997, 330, 230, 92),
-    Rect(1128, 584, 101, 74),
-)
-_MENU_MATCH_PAD = 24
-_MENU_MATCH_THRESHOLD = 0.85
-_DIALOG_MENU_REGION = Rect(1160, 0, 120, 110)
 
 
 @dataclass(frozen=True)
@@ -92,81 +84,6 @@ def _frames(
         sleep(max(0.0, min(interval_sec, deadline - monotonic())))
 
 
-@cache
-def _menu_card_templates() -> tuple[tuple[Rect, NDArray[np.uint8]], ...]:
-    pixels = R.Jp.Mysekai.ScreenshotMenu.template.pixels
-    return tuple(
-        (rect, pixels[rect.y1 : rect.y2, rect.x1 : rect.x2].copy())
-        for rect in _MENU_CARD_RECTS
-    )
-
-
-def _has_menu_overlay() -> bool:
-    try:
-        frame = context_vars.screenshot_data
-    except KotoneContextNotInitializedError:
-        return False
-    if (
-        frame is None
-        or frame.ndim != 3
-        or frame.shape[2] != 3
-        or frame.dtype != np.uint8
-    ):
-        return False
-    frame_h, frame_w = frame.shape[:2]
-    for rect, template in _menu_card_templates():
-        roi_rect = rect.inflated(_MENU_MATCH_PAD, _MENU_MATCH_PAD)
-        x1 = max(0, roi_rect.x1)
-        y1 = max(0, roi_rect.y1)
-        x2 = min(frame_w, roi_rect.x2)
-        y2 = min(frame_h, roi_rect.y2)
-        tmpl_h, tmpl_w = template.shape[:2]
-        if x2 - x1 < tmpl_w or y2 - y1 < tmpl_h:
-            return False
-        score = float(
-            cv2.matchTemplate(frame[y1:y2, x1:x2], template, cv2.TM_CCOEFF_NORMED).max()
-        )
-        if not isfinite(score) or score < _MENU_MATCH_THRESHOLD:
-            return False
-    return True
-
-
-def _has_confirm_dialog() -> bool:
-    return R.MySekai.ConversionConfirm.ButtonStart.exists()
-
-
-def _has_non_visitor_overlay() -> bool:
-    return (
-        _has_confirm_dialog()
-        or R.MySekai.DialogCrowded.Text.exists()
-        or _has_menu_overlay()
-    )
-
-
-def _has_visitor_dialog() -> bool:
-    return (
-        R.MySekai.DialogSkipConfirm.ButtonSkip.exists()
-        or R.MySekai.Dialog.ButtonSkip.exists()
-        or R.Story.ButtonStoryMenu.q(region=_DIALOG_MENU_REGION).exists()
-    )
-
-
-def _at_home() -> bool:
-    if not R.MySekai.Hud.ButtonWorldMap.exists():
-        return False
-    if not at_mysekai_home() and not _has_home_layout():
-        return False
-    return not (
-        _has_non_visitor_overlay() or _has_visitor_dialog() or at_mysekai_world_map()
-    )
-
-
-def _has_home_layout() -> bool:
-    layout = R.MySekai.Hud.ButtonLayout
-    region = layout.template.slice_rect
-    return region is not None and layout.q(region=region.inflated(12, 12)).exists()
-
-
 def _recover_visitor_patrol(
     joy: Joystick, stuck_detector: StuckDetector, angle: float, deadline: float
 ) -> None:
@@ -195,7 +112,7 @@ def _patrol_frames(
         if monotonic() >= deadline:
             return
         frame = device.screenshot()
-        if not _at_home() or monotonic() >= deadline:
+        if not fragments.at_mysekai_home() or monotonic() >= deadline:
             return
         yield
         duration = min(step_sec, deadline - monotonic())
@@ -213,7 +130,7 @@ def _patrol_frames(
         if stuck_detector is not None and monotonic() < deadline:
             moved_frame = device.screenshot()
             if (
-                _at_home()
+                fragments.at_mysekai_home()
                 and stuck_detector.update(moved_frame, is_moving=True).is_stuck
             ):
                 _recover_visitor_patrol(joy, stuck_detector, angle, deadline)
@@ -230,7 +147,7 @@ def _click_match(
 
 
 def _click_dialog_menu(deadline: float) -> bool:
-    match = R.Story.ButtonStoryMenu.q(region=_DIALOG_MENU_REGION).find()
+    match = R.Story.ButtonStoryMenu.q(region=DIALOG_MENU_REGION).find()
     if match is None or monotonic() >= deadline:
         return False
     match.click()
@@ -242,12 +159,12 @@ def _finish_visitor_dialog(timeout_sec: float) -> bool:
     observed_dialog = False
     left_home = False
     for _ in _frames(deadline):
-        if _at_home():
+        if fragments.at_mysekai_home():
             if left_home:
                 return observed_dialog
             continue
         left_home = True
-        if _has_non_visitor_overlay():
+        if fragments.has_mysekai_non_visitor_overlay():
             continue
         if (
             _click_match(R.MySekai.DialogSkipConfirm.ButtonSkip, deadline)
@@ -256,13 +173,17 @@ def _finish_visitor_dialog(timeout_sec: float) -> bool:
         ):
             observed_dialog = True
     device.screenshot()
-    if not _at_home():
+    if not fragments.at_mysekai_home():
         raise TimeoutError('烤森访客对话后未能在时限内恢复可操作家园。')
     return observed_dialog if left_home else False
 
 
 def _should_patrol_visitors(snapshot: HarukiSnapshot | None) -> bool:
-    if snapshot is not None and snapshot.has_unread_visitors is False:
+    if (
+        snapshot is not None
+        and snapshot.has_unread_visitors is False
+        and is_snapshot_fresh(snapshot)
+    ):
         logger.info('烤森快照中没有未读访客，跳过室外巡航。')
         return False
     return True
@@ -282,30 +203,36 @@ def run_home_visitors(
     _validate_timeouts(patrol_timeout_sec, dialog_timeout_sec)
     _validate_max_steps(max_steps)
     device.screenshot()
-    if not _at_home():
+    if not fragments.at_mysekai_home():
         raise TimeoutError('烤森访客巡航前未检测到可操作家园。')
     Camera().reset_to_top_down(pullback_px=pullback_px)
     deadline = monotonic() + patrol_timeout_sec
     visitors_talked = 0
-    with Joystick() as joy:
-        for _ in _patrol_frames(
-            joy,
-            max_steps=max_steps,
-            step_sec=0.65,
-            deadline=deadline,
-            stuck_detector=stuck_detector,
-        ):
-            talk = R.MySekai.Interact.ButtonTalk.find()
-            if talk is None:
-                continue
-            joy.stop()
-            if monotonic() >= deadline:
-                break
-            if stuck_detector is not None:
-                stuck_detector.reset()
-            talk.click()
-            if _finish_visitor_dialog(min(dialog_timeout_sec, deadline - monotonic())):
-                visitors_talked += 1
+    detector = StuckDetector() if stuck_detector is None else stuck_detector
+    detector.reset()
+    try:
+        with Joystick() as joy:
+            for _ in _patrol_frames(
+                joy,
+                max_steps=max_steps,
+                step_sec=0.65,
+                deadline=deadline,
+                stuck_detector=detector,
+            ):
+                talk = R.MySekai.Interact.ButtonTalk.find()
+                if talk is None:
+                    continue
+                joy.stop()
+                if monotonic() >= deadline:
+                    break
+                talk.click()
+                if _finish_visitor_dialog(
+                    min(dialog_timeout_sec, deadline - monotonic())
+                ):
+                    visitors_talked += 1
+                detector.reset()
+    finally:
+        detector.reset()
     return visitors_talked
 
 
@@ -348,9 +275,9 @@ def _at_conversion_slots() -> bool:
     conversion = R.MySekai.Conversion
     return (
         not _has_conversion_reward_banner()
-        and not _has_non_visitor_overlay()
-        and not _at_home()
-        and not at_mysekai_world_map()
+        and not fragments.has_mysekai_non_visitor_overlay()
+        and not fragments.at_mysekai_home()
+        and not fragments.at_mysekai_world_map()
         and not conversion.TabBlueprint.exists()
         and (
             conversion.SlotEmpty.exists()
@@ -358,7 +285,7 @@ def _at_conversion_slots() -> bool:
             or conversion.SlotComplete.exists()
             or conversion.SlotRunning.exists()
         )
-        and not _has_visitor_dialog()
+        and not fragments.has_mysekai_visitor_dialog()
     )
 
 
@@ -438,20 +365,23 @@ def _claim_ready_slots(ui_timeout_sec: float, claim_timeout_sec: float = 10.0) -
 def _at_conversion_recipe_page() -> bool:
     conversion = R.MySekai.Conversion
     return (
-        not _has_non_visitor_overlay()
-        and not _at_home()
-        and not at_mysekai_world_map()
+        not fragments.has_mysekai_non_visitor_overlay()
+        and not fragments.at_mysekai_home()
+        and not fragments.at_mysekai_world_map()
         and conversion.TabBlueprint.exists()
         and not conversion.SlotEmpty.exists()
         and not conversion.SlotLocked.exists()
-        and not _has_visitor_dialog()
+        and not fragments.has_mysekai_visitor_dialog()
     )
 
 
 def _open_empty_slot(attempted: list[Rect], timeout_sec: float) -> Rect | None:
     deadline = monotonic() + timeout_sec
     for _ in _frames(deadline):
-        if _has_non_visitor_overlay() or _has_visitor_dialog():
+        if (
+            fragments.has_mysekai_non_visitor_overlay()
+            or fragments.has_mysekai_visitor_dialog()
+        ):
             return None
         if not _at_conversion_slots():
             continue
@@ -472,7 +402,10 @@ def _open_empty_slot(attempted: list[Rect], timeout_sec: float) -> Rect | None:
 
 def _wait_for_recipe_page(timeout_sec: float) -> bool:
     for _ in _frames(monotonic() + timeout_sec):
-        if _has_non_visitor_overlay() or _has_visitor_dialog():
+        if (
+            fragments.has_mysekai_non_visitor_overlay()
+            or fragments.has_mysekai_visitor_dialog()
+        ):
             return False
         if _at_conversion_recipe_page():
             return True
@@ -482,7 +415,7 @@ def _wait_for_recipe_page(timeout_sec: float) -> bool:
 def _confirm_conversion(timeout_sec: float) -> bool:
     deadline = monotonic() + timeout_sec
     for _ in _frames(deadline):
-        if _has_confirm_dialog():
+        if R.MySekai.ConversionConfirm.ButtonStart.exists():
             return _click_match(R.MySekai.ConversionConfirm.ButtonStart, deadline)
     return False
 
@@ -497,7 +430,7 @@ def _wait_for_slot_update(slot_rect: Rect, timeout_sec: float) -> bool:
 
 def _start_conversion(
     recipe: ConversionRecipe,
-    select_recipe: SelectRecipeHook | None,
+    select_recipe: SelectRecipeHook,
     slot_rect: Rect,
     ui_timeout_sec: float,
     confirm_timeout_sec: float,
@@ -515,12 +448,11 @@ def _start_conversion(
     device.screenshot()
     if not _at_conversion_recipe_page():
         return False
-    if select_recipe is not None:
-        selected = select_recipe(recipe)
-        device.screenshot()
-        if selected is not True or not _at_conversion_recipe_page():
-            logger.info('转换机配方钩子未选中配方，跳过本次补料。')
-            return False
+    selected = select_recipe(recipe)
+    device.screenshot()
+    if selected is not True or not _at_conversion_recipe_page():
+        logger.info('转换机配方钩子未选中配方，跳过本次补料。')
+        return False
     if not _wait_click(
         conversion.ButtonStart, ui_timeout_sec, on_page=_at_conversion_recipe_page
     ):
@@ -538,17 +470,20 @@ def _start_conversion(
 def _return_from_conversion(timeout_sec: float) -> None:
     deadline = monotonic() + timeout_sec
     for _ in _frames(deadline, interval_sec=0.6):
-        if _has_non_visitor_overlay() or _has_visitor_dialog():
+        if (
+            fragments.has_mysekai_non_visitor_overlay()
+            or fragments.has_mysekai_visitor_dialog()
+        ):
             raise TimeoutError('转换机退出被弹窗或菜单阻挡，已停止返回操作。')
         if _has_conversion_reward_banner():
             device.click(640, 100)
             continue
-        if _at_home():
+        if fragments.at_mysekai_home():
             return
         if (
             _at_conversion_slots()
             or _at_conversion_recipe_page()
-            or at_mysekai_world_map()
+            or fragments.at_mysekai_world_map()
         ):
             _click_match(R.MySekai.WorldMap.ButtonBack, deadline)
     raise TimeoutError('退出转换机后未能在时限内确认已返回可操作家园。')
@@ -591,9 +526,9 @@ def run_conversion_machine(
             else:
                 claimed_slots = claim_ready_slots()
 
-            if recipe == 'extra_blueprints' and select_recipe is None:
-                logger.info('多余图纸配方需要选择钩子，跳过本次补料。')
-            elif recipe != 'none':
+            if recipe != 'none' and select_recipe is None:
+                logger.info('转换配方需要选择钩子，跳过本次补料。')
+            elif recipe != 'none' and select_recipe is not None:
                 attempted: list[Rect] = []
                 for _ in range(3):
                     slot_rect = _open_empty_slot(attempted, ui_timeout_sec)
@@ -651,10 +586,10 @@ def run_home_daily(
         )
     if patrol_visitors:
         device.screenshot()
-        if not _at_home():
+        if not fragments.at_mysekai_home():
             go_to_mysekai_home()
             device.screenshot()
-            if not _at_home():
+            if not fragments.at_mysekai_home():
                 raise TimeoutError('访客巡航前未能恢复可操作家园。')
         reporter.message(MessageRef('progress.mysekai.visitors'))
         visitors_talked = run_home_visitors(

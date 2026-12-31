@@ -56,7 +56,7 @@ def should_save_frame(
 def resolve_adb_device(
     android_device: 'AndroidDevice | ContextDevice',
 ) -> 'AdbDevice | None':
-    for path in ((), ('commands',), ('_screenshot',), ('input', 'touch_driver')):
+    for path in ((), ('commands',), ('screenshotable',), ('input', 'touch_driver')):
         backend = android_device
         try:
             for name in path:
@@ -152,7 +152,9 @@ def _wait_for_owned_screenrecord_pid(
     deadline = monotonic() + 2.0
     while (remaining := deadline - monotonic()) > 0:
         if pid is None:
-            output = cast(str, adb.shell(f'cat {remote_pid} 2>/dev/null', timeout=remaining))
+            output = cast(
+                str, adb.shell(f'cat {remote_pid} 2>/dev/null', timeout=remaining)
+            )
             pid = _parse_screenrecord_pid(output)
             if pid is not None:
                 continue
@@ -161,7 +163,8 @@ def _wait_for_owned_screenrecord_pid(
             if remaining <= 0:
                 break
             cmdline = cast(
-                str, adb.shell(f'cat /proc/{pid}/cmdline 2>/dev/null', timeout=remaining)
+                str,
+                adb.shell(f'cat /proc/{pid}/cmdline 2>/dev/null', timeout=remaining),
             )
             if remote_path in cmdline.replace('\0', ' ').split():
                 return pid
@@ -170,7 +173,11 @@ def _wait_for_owned_screenrecord_pid(
 
 
 def _finish_screenrecord(
-    adb: 'AdbDevice', pid: str | None, remote_path: str, remote_pid: str, local_path: Path | None
+    adb: 'AdbDevice',
+    pid: str | None,
+    remote_path: str,
+    remote_pid: str,
+    local_path: Path | None,
 ) -> None:
     remove_recording = f'rm -f {remote_path} {remote_pid}'
     try:
@@ -183,6 +190,10 @@ def _finish_screenrecord(
                 )
 
         if local_path is not None:
+            if pid is None:
+                raise UserFriendlyError(
+                    '无法确认 Android 录屏进程的归属与封口状态，请切回 screenshot 模式。'
+                )
             if not adb.sync.exists(remote_path):
                 raise UserFriendlyError(
                     'Android 未生成录屏文件，请切回 screenshot 模式。'
@@ -237,7 +248,7 @@ def _extract_frames(
                 if process.poll() is None:
                     process.kill()
             finally:
-                process.wait()
+                process.wait(timeout=5)
         raise
 
 

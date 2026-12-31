@@ -1,5 +1,5 @@
 from contextlib import suppress
-from math import cos, radians, sin
+from math import cos, isfinite, radians, sin
 from random import randint
 from types import TracebackType
 from typing import Literal
@@ -37,7 +37,9 @@ class Joystick:
     def validate_capabilities(self) -> None:
         caps = self._input.capabilities
         if not caps.touch or (caps.max_contacts or 0) < 2:
-            raise UserFriendlyError('烤森摇杆需要至少两个触点。请使用 MuMu 的 nemu_ipc 或 scrcpy 控制方式。')
+            raise UserFriendlyError(
+                '烤森摇杆需要至少两个触点。请使用 MuMu 的 nemu_ipc 或 scrcpy 控制方式。'
+            )
 
     def _to_physical(self, point: tuple[int, int]) -> tuple[int, int]:
         scaler = self._input.scaler
@@ -76,11 +78,31 @@ class Joystick:
             raise
 
     def steer(self, angle_deg: float, magnitude: float = 1.0) -> None:
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not isfinite(value)
+            for value in (angle_deg, magnitude)
+        ):
+            self._try_stop()
+            raise ValueError('摇杆角度与力度必须为有限数值。')
         angle = radians(angle_deg)
         distance = self.radius * max(0.0, min(magnitude, 1.0))
         self._move(round(distance * cos(angle)), round(-distance * sin(angle)))
 
     def raw_move(self, dx: int, dy: int, duration_sec: float) -> None:
+        if (
+            any(
+                isinstance(value, bool) or not isinstance(value, int)
+                for value in (dx, dy)
+            )
+            or isinstance(duration_sec, bool)
+            or not isinstance(duration_sec, (int, float))
+            or not isfinite(duration_sec)
+            or duration_sec < 0
+        ):
+            self._try_stop()
+            raise ValueError('摇杆位移必须为整数，时长必须为有限非负数。')
         completed = False
         try:
             self._move(dx, dy)
@@ -123,10 +145,6 @@ class Joystick:
         except BaseException:
             pass
 
-    def move_forward(self, distance: int):
-        # self.raw_move(0, -distance)
-        pass
-
 
 if __name__ == '__main__':
     import json
@@ -140,13 +158,19 @@ if __name__ == '__main__':
     from iaa.config.schemas import MuMuDevice, CustomDevice
 
     config_path = Path('conf/default.json')
-    config = IaaConfig.model_validate(json.loads(config_path.read_text(encoding='utf-8')))
+    config = IaaConfig.model_validate(
+        json.loads(config_path.read_text(encoding='utf-8'))
+    )
     hosts = Mumu12V5Host.list()
     if not hosts:
         raise RuntimeError('No MuMu v5 instance found.')
 
     host = hosts[0]
-    if not host.running() and isinstance(config.device.lifecycle, (MuMuDevice, CustomDevice)) and config.device.lifecycle.check_and_start:
+    if (
+        not host.running()
+        and isinstance(config.device.lifecycle, (MuMuDevice, CustomDevice))
+        and config.device.lifecycle.check_and_start
+    ):
         host.start()
         host.wait_available()
 

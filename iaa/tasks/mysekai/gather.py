@@ -1,8 +1,8 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from http.client import HTTPException
-from math import atan2, degrees, hypot
+from math import atan2, degrees, hypot, inf, isfinite
 from pathlib import Path
 from time import monotonic
 from typing import Literal
@@ -11,9 +11,13 @@ import cv2
 import numpy as np
 from cv2.typing import MatLike
 from kotonebot import device, input, logging, sleep
+from kotonebot.backend.context import vars as context_vars
 from kotonebot.backend.loop import StatedLoop
 from kotonebot.client.input import InputManager
 from kotonebot.core import GameObject, TemplateMatchPrefab
+from kotonebot.errors import (
+    ContextNotInitializedError as KotoneContextNotInitializedError,
+)
 from kotonebot.primitives import PointLike, Rect
 
 from iaa.config.schemas import MySekaiConfig
@@ -28,7 +32,7 @@ from iaa.game_ui.sekai import (
 )
 
 from .. import R
-from ._fragments import go_to_first_meadow, go_to_mysekai_home
+from ._fragments import go_to_gather_area, go_to_mysekai_home
 from .haruki_source import (
     FixtureKind,
     HarvestPoint,
@@ -36,7 +40,7 @@ from .haruki_source import (
     StaleSnapshotError,
     fetch_haruki_public_snapshot,
     filter_harvest_points,
-    latest_jp_refresh_ms,
+    is_snapshot_fresh,
     load_local_snapshot,
     parse_mysekai_snapshot,
 )
@@ -86,6 +90,8 @@ GatherExitReason = Literal[
     'bulk_gather',
     'snapshot_unavailable',
     'empty_area',
+    'frame_unavailable',
+    'odometry_lost',
     'unsupported_server',
 ]
 ExceptionDetectorHook = Callable[[MatLike], GatherExceptionKind | None]
@@ -100,11 +106,18 @@ _SPRINT_REGION = Rect(920, 593, 70, 70)
 _SAMPLE_INTERVAL_SEC = 0.12
 _BRIDGE_ARRIVAL_PX = 30.0
 _TARGET_ARRIVAL_PX = 36.0
+_MIN_RECALIBRATE_SAVING_PX = 600.0
 _HARVEST_APPROACH_RADIUS_UNITS = 2.2
-_MICRO_SEARCH_TIMEOUT_SEC = 2.0
+_HARVEST_APPROACH_DRIFT_UNITS_PER_PX = 0.00035
+_HARVEST_APPROACH_MAX_RADIUS_UNITS = 4.0
+_PROGRESS_MIN_IMPROVEMENT_PX = 30.0
+_NO_PROGRESS_UNSTUCK_SEC = 3.5
+_MICRO_SEARCH_TIMEOUT_SEC = 3.0
 _HARVEST_TIMEOUT_SEC = 12.0
 _REWARD_BANNER_TIMEOUT_SEC = 8.0
 _REWARD_BANNER_POLL_SEC = 0.25
+_MAX_INVALID_FRAMES = 5
+_MAX_ODOMETRY_RECALIBRATIONS = 2
 _MIN_CAMERA_DURATION_SEC = 3 * Camera.MIN_SEGMENT_DURATION_SEC
 _DEBUG_DIR = Path('logs/mysekai_debug')
 logger = logging.getLogger(__name__)
@@ -167,12 +180,18 @@ def _sprint_active(frame: MatLike) -> bool:
     return cv2.countNonZero(teal) >= 0.35 * teal.size
 
 
-def _has_reward_banner(frame: MatLike) -> bool:
+def _is_valid_frame(frame: MatLike | None) -> bool:
     return (
         isinstance(frame, np.ndarray)
         and frame.size > 0
-        and R.MySekai.Conversion.RewardBannerText.exists()
+        and frame.ndim == 3
+        and frame.shape[2] == 3
+        and frame.dtype == np.uint8
     )
+
+
+def _has_reward_banner(frame: MatLike) -> bool:
+    return _is_valid_frame(frame) and R.MySekai.Conversion.RewardBannerText.exists()
 
 
 class _GatherRun:
@@ -189,6 +208,8 @@ class _GatherRun:
         bulk_gather_hook: BulkGatherHook | None,
         debug_dir: Path,
         input_manager: InputManager | None,
+        deadline: float,
+        initial_ignored_kinds: Iterable[FixtureKind],
     ) -> None:
         self._config = config
         self._area = area
@@ -207,7 +228,7 @@ class _GatherRun:
         self._exit_reason: GatherExitReason = 'completed'
         self._harvested_count = 0
         self._unstuck_count = 0
-        self._ignored_kinds: dict[FixtureKind, None] = {}
+        self._ignored_kinds = dict.fromkeys(initial_ignored_kinds)
         self._debug_frames_saved = 0
         self._position: WorldPoint = planner.spec.screen_offset_to_world(0.0, 0.0)
         self._last_vo: OdometryUpdate | None = None
@@ -215,17 +236,28 @@ class _GatherRun:
         self._target: HarvestPoint | None = None
         self._path: tuple[RouteWaypoint, ...] = ()
         self._waypoint_index = 0
+        self._best_waypoint_dist_px = inf
+        self._last_progress_at: float | None = None
         self._target_unstucks = 0
         self._last_angle = 0.0
         self._side_sign = 1
         self._pending_exception: tuple[GatherExceptionKind, MatLike] | None = None
-        self._deadline = monotonic() + config.max_gather_minutes * 60.0
+        self._deadline = deadline
+        self._invalid_frames = 0
+        self._odometry_recalibrations = 0
 
     def run(self) -> GatherAreaResult:
         loop = StatedLoop[GatherState](
             initial_state='ENTER_ISLAND', interval=0.0, auto_screenshot=False
         )
         try:
+            has_frame = False
+            with suppress(KotoneContextNotInitializedError):
+                has_frame = context_vars.screenshot_data is not None
+            if not has_frame and not self._timed_out():
+                device.screenshot()
+            if self._timed_out():
+                loop.exit()
             for _ in loop:
                 if loop.state != 'EXIT' and self._timed_out():
                     loop.state = 'EXIT'
@@ -251,12 +283,13 @@ class _GatherRun:
         finally:
             self._stop_motion()
         remaining = self._deadline - monotonic()
-        if self._entered and self._exit_reason != 'bulk_gather' and remaining > 0.0:
+        can_return_home = self._entered and self._exit_reason != 'frame_unavailable'
+        if can_return_home and self._exit_reason != 'bulk_gather' and remaining > 0.0:
             frame = device.screenshot()
             if monotonic() < self._deadline and _has_reward_banner(frame):
                 self._dismiss_reward_banner(check_exceptions=False, mark_timeout=False)
             remaining = self._deadline - monotonic()
-        if self._entered and remaining > 0.0:
+        if can_return_home and remaining > 0.0:
             try:
                 go_to_mysekai_home(timeout_sec=min(60.0, remaining))
             except TimeoutError:
@@ -294,7 +327,11 @@ class _GatherRun:
             self._exit_reason = 'timeout'
             return 'EXIT'
         try:
-            go_to_first_meadow(timeout_sec=min(60.0, remaining))
+            go_to_gather_area(
+                self._area,
+                timeout_sec=min(60.0, remaining),
+                force_spawn=not recalibrating,
+            )
         except TimeoutError:
             self._exit_reason = 'timeout'
             return 'EXIT'
@@ -320,11 +357,11 @@ class _GatherRun:
         if self._timed_out():
             return 'EXIT'
         if self._config.use_sprint:
-            active = _sprint_active(device.screenshot())
+            frame = device.screenshot()
             if self._timed_out():
                 return 'EXIT'
-            if not active:
-                self._input.tap(*_SPRINT_REGION.center)
+            if _is_valid_frame(frame) and not _sprint_active(frame):
+                self._tap_safe(_SPRINT_REGION.center)
         if not self._remaining:
             return 'EXIT'
         if self._joy is None:
@@ -340,6 +377,7 @@ class _GatherRun:
         self._stop_motion()
         remaining = self._deadline - monotonic()
         if remaining <= 0.0:
+            self._exit_reason = 'timeout'
             return 'EXIT'
         try:
             go_to_mysekai_home(timeout_sec=min(60.0, remaining))
@@ -351,30 +389,57 @@ class _GatherRun:
 
     def _plan_next(self) -> GatherState:
         self._stop_motion()
+        if not all(isfinite(value) for value in self._position):
+            return self._recover_odometry()
         self._remaining = filter_harvest_points(
             self._remaining,
             self._config.gather_filter,
             self._config.target_material_ids,
             self._ignored_kinds,
+            gather_targets=self._config.gather_targets,
         )
         if not self._remaining:
             return 'EXIT'
-        if (
-            self._last_vo is not None
-            and self._last_vo.total_path_px >= self._config.max_vo_drift_px
-        ):
+        mileage = 0.0 if self._last_vo is None else self._last_vo.total_path_px
+        if mileage >= self._config.max_vo_path_px:
             return 'RECALIBRATE'
-        self._target, *remaining = self._planner.order_harvest_points(
+        candidate, *remaining = self._planner.order_harvest_points(
             self._remaining, self._position
         )
+        target_xz = (candidate.x, candidate.z)
+        if mileage > 0.0:
+            current_leg_px = self._planner.estimate_path_px(self._position, target_xz)
+            spawn = self._planner.spec.screen_offset_to_world(0.0, 0.0)
+            spawn_leg_px = self._planner.estimate_path_px(spawn, target_xz)
+            projected = mileage + current_leg_px
+            if (
+                projected >= self._config.max_vo_path_px
+                and projected - spawn_leg_px >= _MIN_RECALIBRATE_SAVING_PX
+            ):
+                return 'RECALIBRATE'
+        self._target = candidate
         self._remaining = tuple(remaining)
-        self._path = self._planner.plan_path(
-            self._position, (self._target.x, self._target.z)
-        )
+        self._path = self._planner.plan_path(self._position, target_xz)
         self._waypoint_index = 0
         self._target_unstucks = 0
         self._stuck.reset()
+        self._reset_progress()
         return 'NAVIGATE_TO_POINT'
+
+    def _recover_odometry(self) -> GatherState:
+        self._stop_motion()
+        if self._target is not None:
+            self._remaining += (self._target,)
+            self._target = None
+        if self._odometry_recalibrations >= _MAX_ODOMETRY_RECALIBRATIONS:
+            self._exit_reason = 'odometry_lost'
+            return 'EXIT'
+        self._odometry_recalibrations += 1
+        return 'RECALIBRATE'
+
+    def _reset_progress(self, dist_px: float = inf, now: float | None = None) -> None:
+        self._best_waypoint_dist_px = dist_px if isfinite(dist_px) else inf
+        self._last_progress_at = now
 
     def _stop_motion(self) -> None:
         if self._joy is not None:
@@ -406,8 +471,7 @@ class _GatherRun:
         px, py = scaler.logic_to_physical(point)
         return max(0, min(int(px), width - 1)), max(0, min(int(py), height - 1))
 
-    def _tap_dismiss_banner(self) -> None:
-        point = (640, 100)
+    def _tap_safe(self, point: tuple[int, int]) -> None:
         try:
             self._input.tap(*point)
         except BaseException:
@@ -427,54 +491,95 @@ class _GatherRun:
 
         end = min(self._deadline, monotonic() + _REWARD_BANNER_TIMEOUT_SEC)
         while not deadline_reached() and monotonic() < end:
-            self._tap_dismiss_banner()
+            self._tap_safe((640, 100))
             self._wait_until(min(end, monotonic() + _REWARD_BANNER_POLL_SEC))
             if deadline_reached():
                 break
             frame = device.screenshot()
             if deadline_reached():
                 break
+            valid = (
+                self._accept_frame(frame) if mark_timeout else _is_valid_frame(frame)
+            )
+            if not valid:
+                if self._exit_reason == 'frame_unavailable':
+                    break
+                continue
             reward_banner = _has_reward_banner(frame)
             if check_exceptions and self._note_exception(
                 frame, reward_banner=reward_banner
             ):
                 break
-            if not reward_banner and isinstance(frame, np.ndarray) and frame.size > 0:
+            if not reward_banner:
                 return None if deadline_reached() else frame
         return None
 
-    def _sample(self, state: GatherState) -> MatLike | None:
+    def _accept_frame(self, frame: MatLike) -> bool:
+        if _is_valid_frame(frame):
+            self._invalid_frames = 0
+            return True
+        self._stop_motion()
+        self._invalid_frames += 1
+        if self._invalid_frames >= _MAX_INVALID_FRAMES:
+            self._exit_reason = 'frame_unavailable'
+        return False
+
+    def _sample(self, state: GatherState) -> MatLike | GatherState:
         frame = device.screenshot()
         if self._timed_out():
-            return None
+            return 'EXIT'
+        if not self._accept_frame(frame):
+            if self._exit_reason != 'frame_unavailable':
+                self._pause(self._deadline)
+            return self._interrupted_state()
         reward_banner = _has_reward_banner(frame)
         if self._note_exception(frame, reward_banner=reward_banner):
             self._stop_motion()
-            return None
+            return 'HANDLE_EXCEPTION'
         if reward_banner:
             self._stop_motion()
             clean_frame = self._dismiss_reward_banner()
             self._stuck.reset()
+            self._reset_progress()
             if (
                 clean_frame is None
                 or self._timed_out()
                 or self._pending_exception is not None
             ):
-                return None
+                return self._interrupted_state()
             frame = clean_frame
         now = monotonic()
         if now >= self._next_vo_at:
             update = self._vo.update(frame)
-            self._last_vo = update
-            self._next_vo_at = now + _SAMPLE_INTERVAL_SEC
-            self._position = self._planner.spec.screen_offset_to_world(
+            if not all(
+                isfinite(value)
+                for value in (
+                    update.x_px,
+                    update.y_px,
+                    update.dx_px,
+                    update.dy_px,
+                    update.step_distance_px,
+                    update.total_path_px,
+                )
+            ):
+                return self._recover_odometry()
+            position = self._planner.spec.screen_offset_to_world(
                 update.x_px, update.y_px
             )
+            if not all(isfinite(value) for value in position):
+                return self._recover_odometry()
+            self._position = position
+            if not isfinite(hypot(*self._waypoint_offset())):
+                return self._recover_odometry()
+            if update.step_distance_px > 0.0:
+                self._odometry_recalibrations = 0
+            self._last_vo = update
+            self._next_vo_at = now + _SAMPLE_INTERVAL_SEC
             self._write_debug(frame, state, update)
         if self._timed_out():
-            return None
+            return 'EXIT'
         if reward_banner and state != 'NAVIGATE_TO_POINT':
-            return None
+            return 'NAVIGATE_TO_POINT'
         return frame
 
     def _find_harvest_button(self) -> tuple[_ButtonPrefab, GameObject] | None:
@@ -501,38 +606,69 @@ class _GatherRun:
         return target_x - x, target_y - y
 
     def _interrupted_state(self) -> GatherState:
+        if self._exit_reason == 'frame_unavailable':
+            return 'EXIT'
         if self._timed_out():
             return 'EXIT'
         if self._pending_exception is not None:
             return 'HANDLE_EXCEPTION'
         return 'NAVIGATE_TO_POINT'
 
+    def _approach_radius_units(self) -> float:
+        mileage = (
+            0.0 if self._last_vo is None else max(0.0, self._last_vo.total_path_px)
+        )
+        return min(
+            _HARVEST_APPROACH_MAX_RADIUS_UNITS,
+            _HARVEST_APPROACH_RADIUS_UNITS
+            + mileage * _HARVEST_APPROACH_DRIFT_UNITS_PER_PX,
+        )
+
     def _navigate(self) -> GatherState:
         frame = self._sample('NAVIGATE_TO_POINT')
-        if frame is None:
-            return self._interrupted_state()
-        dx, dy = self._waypoint_offset()
-        while (
-            self._waypoint_index < len(self._path) - 1
-            and hypot(dx, dy) <= _BRIDGE_ARRIVAL_PX
-        ):
-            self._waypoint_index += 1
+        if isinstance(frame, str):
+            return frame
+        start_index = self._waypoint_index
+        while True:
             dx, dy = self._waypoint_offset()
+            dist_px = hypot(dx, dy)
+            if not isfinite(dist_px):
+                return self._recover_odometry()
+            if self._waypoint_index != start_index:
+                self._reset_progress(dist_px, monotonic())
+            if (
+                self._waypoint_index == len(self._path) - 1
+                or dist_px > _BRIDGE_ARRIVAL_PX
+            ):
+                break
+            self._waypoint_index += 1
         if self._waypoint_index == len(self._path) - 1:
             target = self._target
             assert target is not None
             x, z = self._position
             if (
-                hypot(target.x - x, target.z - z) <= _HARVEST_APPROACH_RADIUS_UNITS
+                hypot(target.x - x, target.z - z) <= self._approach_radius_units()
                 and self._find_harvest_button() is not None
             ):
                 self._stop_motion()
                 return 'HARVEST'
-            if hypot(dx, dy) <= _TARGET_ARRIVAL_PX:
+            if dist_px <= _TARGET_ARRIVAL_PX:
                 self._stop_motion()
                 return 'MICRO_SEARCH'
-        if self._stuck.update(frame, is_moving=self._moving, now=monotonic()).is_stuck:
+        now = monotonic()
+        if (
+            self._last_progress_at is None
+            or dist_px <= self._best_waypoint_dist_px - _PROGRESS_MIN_IMPROVEMENT_PX
+        ):
+            self._best_waypoint_dist_px = dist_px
+            self._last_progress_at = now
+        if self._stuck.update(frame, is_moving=self._moving, now=now).is_stuck or (
+            self._moving
+            and self._last_progress_at is not None
+            and now - self._last_progress_at >= _NO_PROGRESS_UNSTUCK_SEC
+        ):
             self._stop_motion()
+            self._reset_progress()
             return 'UNSTUCK'
         if self._timed_out():
             return 'EXIT'
@@ -548,11 +684,12 @@ class _GatherRun:
             return 'EXIT'
         if monotonic() >= end:
             return state
-        self._steer(angle, magnitude=0.45 if state == 'MICRO_SEARCH' else 1.0)
+        self._steer(angle, magnitude=0.85 if state == 'MICRO_SEARCH' else 1.0)
         while monotonic() < end:
             self._wait_until(min(end, self._next_vo_at))
-            if self._sample(state) is None:
-                return self._interrupted_state()
+            sample = self._sample(state)
+            if isinstance(sample, str):
+                return sample
             if state == 'MICRO_SEARCH' and self._find_harvest_button() is not None:
                 return 'HARVEST'
         return state
@@ -560,12 +697,19 @@ class _GatherRun:
     def _micro_search(self) -> GatherState:
         deadline = min(self._deadline, monotonic() + _MICRO_SEARCH_TIMEOUT_SEC)
         try:
-            for angle in (0.0, 90.0, 180.0, 270.0):
+            for angle, duration in (
+                (0.0, 0.45),
+                (90.0, 0.55),
+                (180.0, 0.65),
+                (270.0, 0.75),
+            ):
                 if monotonic() >= deadline:
                     break
                 state = self._move_until(
-                    angle, min(deadline, monotonic() + 0.35), 'MICRO_SEARCH'
+                    angle, min(deadline, monotonic() + duration), 'MICRO_SEARCH'
                 )
+                if state == 'HARVEST' and monotonic() >= deadline:
+                    break
                 if state != 'MICRO_SEARCH':
                     return state
         finally:
@@ -574,8 +718,20 @@ class _GatherRun:
 
     def _harvest(self) -> GatherState:
         frame = device.screenshot()
-        if self._timed_out() or self._note_exception(frame):
+        if self._timed_out():
+            return 'EXIT'
+        if not self._accept_frame(frame):
+            if self._exit_reason != 'frame_unavailable':
+                self._pause(self._deadline)
             return self._interrupted_state()
+        reward_banner = _has_reward_banner(frame)
+        if self._note_exception(frame, reward_banner=reward_banner):
+            return 'HANDLE_EXCEPTION'
+        if reward_banner:
+            clean_frame = self._dismiss_reward_banner()
+            if clean_frame is None:
+                return self._interrupted_state()
+            frame = clean_frame
         if self._last_vo is not None:
             self._write_debug(frame, 'HARVEST', self._last_vo)
         if self._timed_out():
@@ -592,11 +748,17 @@ class _GatherRun:
         if self._timed_out():
             return 'EXIT'
         end = min(self._deadline, monotonic() + _HARVEST_TIMEOUT_SEC)
+        failed = False
+        invalid_frame = False
+        missing_samples = 0
         try:
             driver.touch_down(x, y, contact_id=HARVEST_CONTACT_ID)
             while monotonic() < end:
                 frame = device.screenshot()
                 if monotonic() >= end:
+                    break
+                if not self._accept_frame(frame):
+                    invalid_frame = True
                     break
                 reward_banner = _has_reward_banner(frame)
                 if reward_banner:
@@ -607,20 +769,32 @@ class _GatherRun:
                     break
                 if self._note_exception(frame):
                     break
-                if prefab.find() is None:
+                missing_samples = missing_samples + 1 if prefab.find() is None else 0
+                if missing_samples >= 2:
                     if monotonic() < end:
                         self._harvested_count += 1
                         self._target = None
                     break
                 self._pause(end)
+        except BaseException:
+            failed = True
+            raise
         finally:
-            driver.touch_up(x, y, contact_id=HARVEST_CONTACT_ID)
+            if failed:
+                with suppress(BaseException):
+                    driver.touch_up(x, y, contact_id=HARVEST_CONTACT_ID)
+            else:
+                driver.touch_up(x, y, contact_id=HARVEST_CONTACT_ID)
+        if invalid_frame:
+            return self._interrupted_state()
         if (
             not self._timed_out()
             and self._pending_exception is None
             and _has_reward_banner(frame)
         ):
             self._dismiss_reward_banner()
+        if self._exit_reason == 'frame_unavailable':
+            return 'EXIT'
         if self._timed_out():
             return 'EXIT'
         if self._pending_exception is not None:
@@ -630,24 +804,39 @@ class _GatherRun:
     def _unstuck(self) -> GatherState:
         self._unstuck_count += 1
         self._target_unstucks += 1
-        if self._target_unstucks >= 3:
-            return 'PLAN_NEXT'
-        side_sign = self._side_sign
-        self._side_sign = -side_sign
         try:
-            for offset, duration in ((180.0, 0.4), (90.0 * side_sign, 0.8)):
+            if self._target_unstucks >= 3:
+                return 'PLAN_NEXT'
+            side_sign = self._side_sign
+            self._side_sign = -side_sign
+            last_angle = self._last_angle if isfinite(self._last_angle) else 0.0
+            if self._target_unstucks == 1:
+                steps = (
+                    (180.0, 0.35),
+                    (90.0 * side_sign, 0.9),
+                    (45.0 * side_sign, 0.7),
+                )
+            else:
+                steps = (
+                    (180.0, 0.45),
+                    (90.0 * side_sign, 1.8),
+                    (35.0 * side_sign, 1.0),
+                )
+            for offset, duration in steps:
                 state = self._move_until(
-                    (self._last_angle + offset) % 360.0,
+                    (last_angle + offset) % 360.0,
                     min(self._deadline, monotonic() + duration),
                     'UNSTUCK',
                 )
                 if state != 'UNSTUCK':
                     if state == 'NAVIGATE_TO_POINT':
                         self._target_unstucks -= 1
+                        self._side_sign = side_sign
                     return state
         finally:
             self._stop_motion()
             self._stuck.reset()
+            self._reset_progress()
         return 'NAVIGATE_TO_POINT'
 
     def _handle_exception(self) -> GatherState:
@@ -659,21 +848,20 @@ class _GatherRun:
             self._target = None
             return 'EXIT'
         if kind == 'stamina_empty':
-            if not (
-                self._config.stamina_policy != 'stop'
-                and self._exception_handler is not None
-                and self._exception_handler(kind, frame)
-            ):
-                self._exit_reason = 'stamina_empty'
-                self._target = None
-                return 'EXIT'
-        elif kind == 'rare_popup':
+            self._exit_reason = 'stamina_empty'
+            self._target = None
+            return 'EXIT'
+        if kind == 'rare_popup':
             handled = False
             if self._exception_handler is not None:
                 handled = bool(self._exception_handler(kind, frame))
             elif not self._timed_out() and _has_reward_banner(frame):
                 handled = self._dismiss_reward_banner() is not None
-                if self._timed_out() or self._pending_exception is not None:
+                if (
+                    self._exit_reason == 'frame_unavailable'
+                    or self._timed_out()
+                    or self._pending_exception is not None
+                ):
                     return self._interrupted_state()
             if not handled:
                 self._target = None
@@ -692,20 +880,15 @@ class _GatherRun:
     def _write_debug(
         self, frame: MatLike, state: GatherState, update: OdometryUpdate
     ) -> None:
-        if (
-            not self._config.debug_overlay
-            or not isinstance(frame, np.ndarray)
-            or frame.size == 0
-            or frame.ndim != 3
-            or frame.shape[2] != 3
-            or frame.dtype != np.uint8
-        ):
+        if not self._config.debug_overlay or not _is_valid_frame(frame):
+            return
+        dx, dy = self._waypoint_offset()
+        if not (isfinite(dx) and isfinite(dy)):
             return
         canvas = frame.copy()
         target = self._target
         target_text = '-' if target is None else f'({target.x:.2f}, {target.z:.2f})'
         waypoint = self._path[self._waypoint_index]
-        dx, dy = self._waypoint_offset()
         ax, ay = CHARACTER_ANCHOR
         px, py = round(ax + dx), round(ay + dy)
         height, width = canvas.shape[:2]
@@ -760,30 +943,35 @@ def run_gather_area(
     bulk_gather_hook: BulkGatherHook | None = None,
     debug_dir: str | Path = _DEBUG_DIR,
     input_manager: InputManager | None = None,
+    deadline: float | None = None,
+    initial_ignored_kinds: Iterable[FixtureKind] = (),
 ) -> GatherAreaResult:
+    if deadline is None:
+        deadline = monotonic() + config.max_gather_minutes * 60.0
+    ignored_kinds = tuple(dict.fromkeys(initial_ignored_kinds))
     if not _supports_gather():
-        return GatherAreaResult(area, 0, 0, (), 'unsupported_server')
+        return GatherAreaResult(area, 0, 0, ignored_kinds, 'unsupported_server')
+    if monotonic() >= deadline:
+        return GatherAreaResult(area, 0, 0, ignored_kinds, 'timeout')
     planner = get_route_planner(area)
     if snapshot == 'auto':
         snapshot = load_gather_snapshot(config)
     if snapshot is None:
-        return GatherAreaResult(area, 0, 0, (), 'snapshot_unavailable')
-    if (
-        snapshot.is_stale
-        or snapshot.timestamp_ms is None
-        or snapshot.timestamp_ms < latest_jp_refresh_ms()
-    ):
+        return GatherAreaResult(area, 0, 0, ignored_kinds, 'snapshot_unavailable')
+    if not is_snapshot_fresh(snapshot):
         logger.warning('烤森采集所用快照已过期或缺少时间戳，跳过 %s。', area)
-        return GatherAreaResult(area, 0, 0, (), 'snapshot_unavailable')
+        return GatherAreaResult(area, 0, 0, ignored_kinds, 'snapshot_unavailable')
     site = snapshot.sites.get(area)
     points = filter_harvest_points(
         () if site is None else site.points,
         config.gather_filter,
         config.target_material_ids,
+        ignored_kinds,
+        gather_targets=config.gather_targets,
     )
     if not points and config.skip_empty_areas:
         logger.info('烤森区域 %s 无符合筛选条件的采集点，跳过。', area)
-        return GatherAreaResult(area, 0, 0, (), 'empty_area')
+        return GatherAreaResult(area, 0, 0, ignored_kinds, 'empty_area')
     return _GatherRun(
         config,
         area,
@@ -796,6 +984,8 @@ def run_gather_area(
         bulk_gather_hook,
         Path(debug_dir),
         input_manager,
+        deadline,
+        ignored_kinds,
     ).run()
 
 
@@ -808,10 +998,15 @@ def run_gather(
     bulk_gather_hook: BulkGatherHook | None = None,
     debug_dir: str | Path = _DEBUG_DIR,
 ) -> list[GatherAreaResult]:
+    deadline = monotonic() + config.max_gather_minutes * 60.0
     if snapshot == 'auto' and config.gather_areas and _supports_gather():
         snapshot = load_gather_snapshot(config)
-    return [
-        run_gather_area(
+    results: list[GatherAreaResult] = []
+    ignored_kinds: dict[FixtureKind, None] = {}
+    for area in config.gather_areas:
+        if monotonic() >= deadline:
+            break
+        result = run_gather_area(
             config,
             area,
             snapshot=snapshot,
@@ -819,6 +1014,17 @@ def run_gather(
             exception_handler=exception_handler,
             bulk_gather_hook=bulk_gather_hook,
             debug_dir=debug_dir,
+            deadline=deadline,
+            initial_ignored_kinds=tuple(ignored_kinds),
         )
-        for area in config.gather_areas
-    ]
+        results.append(result)
+        ignored_kinds.update(dict.fromkeys(result.ignored_kinds))
+        if result.exit_reason in (
+            'bag_full',
+            'stamina_empty',
+            'timeout',
+            'frame_unavailable',
+            'odometry_lost',
+        ):
+            break
+    return results

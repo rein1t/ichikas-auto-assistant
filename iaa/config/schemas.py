@@ -171,33 +171,84 @@ class MissionRewardsConfig(BaseModel):
     enabled: bool = True
 
 
+MySekaiGatherArea = Literal['first_meadow', 'beach', 'flower_garden', 'memorial_place']
+DEFAULT_MYSEKAI_GATHER_AREAS: tuple[MySekaiGatherArea, ...] = (
+    'first_meadow',
+    'beach',
+    'flower_garden',
+    'memorial_place',
+)
+MySekaiGatherTarget = Literal[
+    'chest',
+    'blueprint',
+    'music_record',
+    'weather',
+    'birthday',
+    'rare_materials',
+    'wood',
+    'mineral',
+    'toolbox',
+    'plant',
+    'other',
+]
+DEFAULT_MYSEKAI_GATHER_TARGETS: tuple[MySekaiGatherTarget, ...] = (
+    'chest',
+    'blueprint',
+    'music_record',
+    'weather',
+    'birthday',
+    'rare_materials',
+)
+
+
 class MySekaiConfig(BaseModel):
     enabled: bool = False
     home_visitors_enabled: bool = True
     conversion_machine_enabled: bool = False
-    conversion_recipe: Literal['none', 'blueprint_scraps', 'extra_blueprints'] = 'none'
+    conversion_recipe: Literal['none'] = 'none'
     gather_enabled: bool = True
     data_source: Literal['haruki_api', 'local_json'] = 'haruki_api'
     haruki_api_base: str = 'https://toolbox-api-direct.haruki.seiunx.com'
     haruki_user_id: str = ''
     local_snapshot_path: str = ''
-    gather_areas: list[Literal['first_meadow']] = Field(default_factory=lambda: ['first_meadow'])
+    gather_areas: list[MySekaiGatherArea] = Field(
+        default_factory=lambda: list(DEFAULT_MYSEKAI_GATHER_AREAS)
+    )
     gather_filter: Literal['rare_only', 'all', 'custom'] = 'rare_only'
+    gather_targets: list[MySekaiGatherTarget] = Field(
+        default_factory=lambda: list(DEFAULT_MYSEKAI_GATHER_TARGETS)
+    )
     target_material_ids: list[int] = Field(default_factory=list)
     skip_empty_areas: bool = True
     use_sprint: bool = True
     use_bulk_gather: bool = False
-    stamina_policy: Literal['stop', 'drink_small', 'live_bonus'] = 'stop'
+    stamina_policy: Literal['stop'] = 'stop'
     max_gather_minutes: int = Field(default=15, ge=1, le=120)
-    max_vo_drift_px: int = Field(default=3000, ge=500, le=20000)
+    max_vo_path_px: int = Field(default=3000, ge=500, le=20000)
     debug_overlay: bool = False
 
-    @field_validator('max_gather_minutes', mode='before')
+    @field_validator('max_gather_minutes', 'max_vo_path_px', mode='before')
     @classmethod
-    def _reject_boolean_minutes(cls, value):
-        if isinstance(value, bool):
-            raise ValueError('采集时限必须是整数。')
+    def _validate_gather_limit(cls, value: int) -> int:
+        if type(value) is not int:
+            raise ValueError('采集时限与累计里程必须是整数。')
         return value
+
+    @field_validator('gather_areas', 'gather_targets')
+    @classmethod
+    def _unique_gather_choices(
+        cls, value: list[MySekaiGatherArea] | list[MySekaiGatherTarget]
+    ) -> list[MySekaiGatherArea] | list[MySekaiGatherTarget]:
+        return list(dict.fromkeys(value))
+
+    @field_validator('target_material_ids', mode='before')
+    @classmethod
+    def _validate_target_material_ids(cls, value: list[int]) -> list[int]:
+        if not isinstance(value, list) or not all(
+            type(item) is int and item > 0 for item in value
+        ):
+            raise ValueError('目标素材 ID 必须是正整数列表。')
+        return list(dict.fromkeys(value))
 
 
 class TasksConfig(BaseModel):

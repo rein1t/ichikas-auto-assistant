@@ -79,6 +79,84 @@
         "en": "exclude"
       }
     },
+    "178fb002-69a7-4546-ab9b-31dc93b9bbad": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.ButtonBeach",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 386,
+          "y1": 349,
+          "x2": 510,
+          "y2": 371
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 350,
+          "y1": 325,
+          "x2": 550,
+          "y2": 395
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "0fdb3147-7106-48b0-bbea-cccfefc60689": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.ButtonFlowerGarden",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 769,
+          "y1": 349,
+          "x2": 893,
+          "y2": 371
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 730,
+          "y1": 325,
+          "x2": 930,
+          "y2": 395
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
+    "fd6d5597-e884-4078-aef3-1a362bd0b734": {
+      "type": "prefab",
+      "prefab_id": "TemplateMatchPrefab",
+      "name": "MySekai.WorldMap.ButtonMemorialPlace",
+      "props": {
+        "template": {
+          "kind": "image",
+          "x1": 55,
+          "y1": 620,
+          "x2": 255,
+          "y2": 645
+        },
+        "region": {
+          "kind": "rect",
+          "x1": 20,
+          "y1": 590,
+          "x2": 290,
+          "y2": 680
+        }
+      },
+      "variant_policy": {
+        "tw": "exclude",
+        "cn": "exclude",
+        "en": "exclude"
+      }
+    },
     "731a7274-c7c6-4876-99d5-373b73699c51": {
       "type": "prefab",
       "prefab_id": "TemplateMatchPrefab",

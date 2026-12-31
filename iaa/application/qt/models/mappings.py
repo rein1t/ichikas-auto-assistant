@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from kotonebot.app.progress import MessageRef
 
+from iaa.config.schemas import MySekaiGatherArea, MySekaiGatherTarget
 from iaa.definitions.enums import (
     ChallengeLiveAward,
     GameCharacter,
@@ -55,22 +56,19 @@ CONTROL_IMPL_DISPLAY_MAP: dict[
     'playcover': _literal('PlayCover', 'PlayCover'),
 }
 
-MYSEKAI_CONVERSION_RECIPE_DISPLAY_MAP: dict[
-    Literal['none', 'blueprint_scraps', 'extra_blueprints'], MessageRef
-] = {
+MYSEKAI_CONVERSION_RECIPE_DISPLAY_MAP: dict[Literal['none'], MessageRef] = {
     'none': MessageRef('settings.option.mysekai.none'),
-    'blueprint_scraps': MessageRef('settings.option.mysekai.blueprint_scraps'),
-    'extra_blueprints': MessageRef('settings.option.mysekai.extra_blueprints'),
 }
 
-MYSEKAI_STAMINA_POLICY_DISPLAY_MAP: dict[Literal['stop', 'drink_small', 'live_bonus'], MessageRef] = {
+MYSEKAI_STAMINA_POLICY_DISPLAY_MAP: dict[Literal['stop'], MessageRef] = {
     'stop': MessageRef('settings.option.mysekai.stop'),
-    'drink_small': MessageRef('settings.option.mysekai.drink_small'),
-    'live_bonus': MessageRef('settings.option.mysekai.live_bonus'),
 }
 
-MYSEKAI_GATHER_AREA_DISPLAY_MAP: dict[Literal['first_meadow'], MessageRef] = {
+MYSEKAI_GATHER_AREA_DISPLAY_MAP: dict[MySekaiGatherArea, MessageRef] = {
     'first_meadow': MessageRef('settings.option.mysekai.first_meadow'),
+    'beach': MessageRef('settings.option.mysekai.beach'),
+    'flower_garden': MessageRef('settings.option.mysekai.flower_garden'),
+    'memorial_place': MessageRef('settings.option.mysekai.memorial_place'),
 }
 
 MYSEKAI_DATA_SOURCE_LABELS: dict[Literal['haruki_api', 'local_json'], MessageRef] = {
@@ -84,6 +82,20 @@ MYSEKAI_GATHER_FILTER_LABELS: dict[
     'rare_only': MessageRef('settings.option.mysekai.rare_only'),
     'all': MessageRef('settings.option.mysekai.all'),
     'custom': MessageRef('settings.option.mysekai.custom'),
+}
+
+MYSEKAI_GATHER_TARGET_LABELS: dict[MySekaiGatherTarget, MessageRef] = {
+    'chest': MessageRef('settings.option.mysekai.target.chest'),
+    'blueprint': MessageRef('settings.option.mysekai.target.blueprint'),
+    'music_record': MessageRef('settings.option.mysekai.target.music_record'),
+    'weather': MessageRef('settings.option.mysekai.target.weather'),
+    'birthday': MessageRef('settings.option.mysekai.target.birthday'),
+    'rare_materials': MessageRef('settings.option.mysekai.target.rare_materials'),
+    'wood': MessageRef('settings.option.mysekai.target.wood'),
+    'mineral': MessageRef('settings.option.mysekai.target.mineral'),
+    'toolbox': MessageRef('settings.option.mysekai.target.toolbox'),
+    'plant': MessageRef('settings.option.mysekai.target.plant'),
+    'other': MessageRef('settings.option.mysekai.target.other'),
 }
 
 DEFAULT_MUMU_INSTANCE_LABEL = '默认'

@@ -5,7 +5,7 @@ import logging
 import math
 import threading
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, TypeGuard
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QJSValue
@@ -13,8 +13,10 @@ from PySide6.QtQml import QJSValue
 from kotonebot.app.progress import ErrorRef, MessageRef
 
 from iaa.config.base import IaaConfig
+from iaa.config.schemas import MySekaiGatherArea, MySekaiGatherTarget
 from iaa.i18n import RESOLVER, normalize_language
 
+from ..models import MYSEKAI_GATHER_AREA_DISPLAY_MAP, MYSEKAI_GATHER_TARGET_LABELS
 from .config_draft import ConfigDraft
 
 if TYPE_CHECKING:
@@ -34,6 +36,20 @@ def _normalize_qt_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _normalize_qt_value(item) for key, item in value.items()}
     return value
+
+
+def _valid_mysekai_gather_areas(value: object) -> TypeGuard[list[MySekaiGatherArea]]:
+    return isinstance(value, list) and all(
+        type(item) is str and item in MYSEKAI_GATHER_AREA_DISPLAY_MAP for item in value
+    )
+
+
+def _valid_mysekai_gather_targets(
+    value: object,
+) -> TypeGuard[list[MySekaiGatherTarget]]:
+    return isinstance(value, list) and all(
+        type(item) is str and item in MYSEKAI_GATHER_TARGET_LABELS for item in value
+    )
 
 
 class SettingsController(QObject):
@@ -257,15 +273,23 @@ class SettingsController(QObject):
 
         mysekai = data.get('tasks', {}).get('mysekai')
         if isinstance(mysekai, dict):
-            for field in ('max_gather_minutes', 'max_vo_drift_px'):
+            for field in ('max_gather_minutes', 'max_vo_path_px'):
                 value = mysekai.get(field)
                 if isinstance(value, str):
                     text = value.strip()
                     digits = (
-                        text.removeprefix('-') if field == 'max_vo_drift_px' else text
+                        text.removeprefix('-') if field == 'max_vo_path_px' else text
                     )
                     if len(digits) <= 10 and digits.isascii() and digits.isdecimal():
                         mysekai[field] = int(text)
+
+            gather_areas = mysekai.get('gather_areas')
+            if _valid_mysekai_gather_areas(gather_areas):
+                mysekai['gather_areas'] = list(dict.fromkeys(gather_areas))
+
+            gather_targets = mysekai.get('gather_targets')
+            if _valid_mysekai_gather_targets(gather_targets):
+                mysekai['gather_targets'] = list(dict.fromkeys(gather_targets))
 
             material_ids = mysekai.get('target_material_ids')
             if isinstance(material_ids, str):
@@ -343,7 +367,7 @@ class SettingsController(QObject):
         if isinstance(mysekai, dict):
             for field, minimum, maximum in (
                 ('max_gather_minutes', 1, 120),
-                ('max_vo_drift_px', 500, 20000),
+                ('max_vo_path_px', 500, 20000),
             ):
                 value = mysekai.get(field)
                 if value is None or (isinstance(value, str) and not value.strip()):
@@ -359,6 +383,29 @@ class SettingsController(QObject):
                         'severity': 'error',
                         'field': f'tasks.mysekai.{field}',
                         'message': _msg(f'settings.error.mysekai_{field}_{error}'),
+                    }
+                )
+
+            if not _valid_mysekai_gather_areas(mysekai.get('gather_areas')):
+                issues.append(
+                    {
+                        'severity': 'error',
+                        'field': 'tasks.mysekai.gather_areas',
+                        'message': _msg(
+                            'settings.error.invalid_config',
+                            error=_msg('settings.field.mysekai.gather_areas'),
+                        ),
+                    }
+                )
+
+            if not _valid_mysekai_gather_targets(mysekai.get('gather_targets')):
+                issues.append(
+                    {
+                        'severity': 'error',
+                        'field': 'tasks.mysekai.gather_targets',
+                        'message': _msg(
+                            'settings.error.mysekai_gather_targets_invalid'
+                        ),
                     }
                 )
 
@@ -475,7 +522,6 @@ class SettingsController(QObject):
 
     @Slot(result=str)
     def mysekaiGatherAreasOptionsJson(self) -> str:
-        from ..models import MYSEKAI_GATHER_AREA_DISPLAY_MAP
         return self._options_json(MYSEKAI_GATHER_AREA_DISPLAY_MAP.items())
 
     @Slot(result=str)
@@ -489,6 +535,10 @@ class SettingsController(QObject):
         from ..models import MYSEKAI_GATHER_FILTER_LABELS
 
         return self._options_json(MYSEKAI_GATHER_FILTER_LABELS.items())
+
+    @Slot(result=str)
+    def mysekaiGatherTargetsOptionsJson(self) -> str:
+        return self._options_json(MYSEKAI_GATHER_TARGET_LABELS.items())
 
     # ── 设备实例枚举 ─────────────────────────────────────────────────────────
 

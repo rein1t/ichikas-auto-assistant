@@ -1,3 +1,5 @@
+from iaa.config.schemas import DEFAULT_MYSEKAI_GATHER_TARGETS, MySekaiGatherTarget
+
 from .gather import (
     CHARACTER_ANCHOR,
     HARVEST_CONTACT_ID,
@@ -26,6 +28,7 @@ from .haruki_source import (
     StaleSnapshotError,
     fetch_haruki_public_snapshot,
     filter_harvest_points,
+    is_snapshot_fresh,
     latest_jp_refresh_ms,
     load_local_snapshot,
     parse_mysekai_snapshot,
@@ -59,6 +62,7 @@ __all__ = [
     'ClaimReadySlotsHook',
     'ConversionRecipe',
     'ConversionResult',
+    'DEFAULT_MYSEKAI_GATHER_TARGETS',
     'ExceptionDetectorHook',
     'ExceptionHandlerHook',
     'FixtureKind',
@@ -73,6 +77,7 @@ __all__ = [
     'HarvestPoint',
     'HarukiSnapshot',
     'HomeDailyResult',
+    'MySekaiGatherTarget',
     'RARE_MATERIAL_IDS',
     'RoutePlanner',
     'RouteWaypoint',
@@ -88,6 +93,7 @@ __all__ = [
     'filter_harvest_points',
     'get_route_planner',
     'get_site_spec',
+    'is_snapshot_fresh',
     'latest_jp_refresh_ms',
     'load_gather_snapshot',
     'load_local_snapshot',

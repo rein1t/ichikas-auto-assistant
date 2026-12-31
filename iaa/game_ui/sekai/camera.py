@@ -1,3 +1,4 @@
+from contextlib import suppress
 from math import isfinite
 from typing import NamedTuple
 
@@ -13,8 +14,8 @@ class _DragPlan(NamedTuple):
 
 
 class Camera:
-    X_PX_PER_DEGREE = 4950 / 360 # 完整转一圈
-    Y_PX_PER_DEGREE = 836 / 90 # 直视~接近 90° 俯视。实际值会更大，因为做不到绝对俯视
+    X_PX_PER_DEGREE = 4950 / 360  # 完整转一圈
+    Y_PX_PER_DEGREE = 836 / 90  # 直视~接近 90° 俯视。实际值会更大，因为做不到绝对俯视
     SAFE_X_RANGE = (360, 1100)
     SAFE_Y_RANGE = (140, 580)
     TOP_DOWN_TRAVEL_PX = 900
@@ -30,13 +31,26 @@ class Camera:
         :param tilt: 垂直角度。
         :param duration_sec: 持续时间（秒）, defaults to 4
         """
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not isfinite(value)
+            for value in (pan, tilt)
+        ):
+            raise ValueError('镜头水平与垂直角度必须为有限数值。')
         self._validate_duration(duration_sec)
         total_dx = int(round(pan * self.X_PX_PER_DEGREE))
         total_dy = int(round(tilt * self.Y_PX_PER_DEGREE))
         self._drag(self._plan_drag(total_dx, total_dy, duration_sec))
 
-    def reset_to_top_down(self, *, pullback_px: int = 0, duration_sec: float = 2.0) -> None:
-        if isinstance(pullback_px, bool) or not isinstance(pullback_px, int) or pullback_px < 0:
+    def reset_to_top_down(
+        self, *, pullback_px: int = 0, duration_sec: float = 2.0
+    ) -> None:
+        if (
+            isinstance(pullback_px, bool)
+            or not isinstance(pullback_px, int)
+            or pullback_px < 0
+        ):
             raise ValueError('pullback_px 必须为非负整数。')
         self._validate_duration(duration_sec)
 
@@ -49,10 +63,17 @@ class Camera:
 
     @staticmethod
     def _validate_duration(duration_sec: float) -> None:
-        if not isfinite(duration_sec) or duration_sec <= 0:
+        if (
+            isinstance(duration_sec, bool)
+            or not isinstance(duration_sec, (int, float))
+            or not isfinite(duration_sec)
+            or duration_sec <= 0
+        ):
             raise ValueError('duration_sec 必须为有限正数。')
 
-    def _plan_drag(self, total_dx: int, total_dy: int, duration_sec: float) -> _DragPlan:
+    def _plan_drag(
+        self, total_dx: int, total_dy: int, duration_sec: float
+    ) -> _DragPlan:
         if total_dx == total_dy == 0:
             return _DragPlan(0, 0, 0, 0.0)
 
@@ -66,7 +87,9 @@ class Camera:
         )
         segment_duration = duration_sec / segments
         if segment_duration < self.MIN_SEGMENT_DURATION_SEC:
-            raise ValueError(f'镜头拖动的每段时长必须至少为 {self.MIN_SEGMENT_DURATION_SEC} 秒。')
+            raise ValueError(
+                f'镜头拖动的每段时长必须至少为 {self.MIN_SEGMENT_DURATION_SEC} 秒。'
+            )
         return _DragPlan(total_dx, total_dy, segments, segment_duration)
 
     def _drag(self, plan: _DragPlan) -> None:
@@ -80,7 +103,14 @@ class Camera:
             dx, dy = offset_x - prev_x, offset_y - prev_y
             x = (x_min + x_max - dx) // 2
             y = (y_min + y_max - dy) // 2
-            self._input.drag((x, y), (x + dx, y + dy), duration=segment_duration)
+            end = (x + dx, y + dy)
+            try:
+                self._input.drag((x, y), end, duration=segment_duration)
+            except BaseException:
+                with suppress(BaseException):
+                    physical = self._input.scaler.logic_to_physical(end)
+                    self._input.touch_driver.touch_up(*physical, contact_id=0)
+                raise
             prev_x, prev_y = offset_x, offset_y
 
 
@@ -96,13 +126,19 @@ if __name__ == '__main__':
     from iaa.config.schemas import MuMuDevice, CustomDevice
 
     config_path = Path('conf/default.json')
-    config = IaaConfig.model_validate(json.loads(config_path.read_text(encoding='utf-8')))
+    config = IaaConfig.model_validate(
+        json.loads(config_path.read_text(encoding='utf-8'))
+    )
     hosts = Mumu12V5Host.list()
     if not hosts:
         raise RuntimeError('No MuMu v5 instance found.')
 
     host = hosts[0]
-    if not host.running() and isinstance(config.device.lifecycle, (MuMuDevice, CustomDevice)) and config.device.lifecycle.check_and_start:
+    if (
+        not host.running()
+        and isinstance(config.device.lifecycle, (MuMuDevice, CustomDevice))
+        and config.device.lifecycle.check_and_start
+    ):
         host.start()
         host.wait_available()
 

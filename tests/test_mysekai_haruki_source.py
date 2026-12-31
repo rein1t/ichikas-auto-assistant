@@ -1,9 +1,12 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from iaa.tasks.mysekai import is_snapshot_fresh
 from iaa.tasks.mysekai.haruki_source import (
+    DEFAULT_MYSEKAI_GATHER_TARGETS,
     HarvestDrop,
     HarvestPoint,
+    MySekaiGatherTarget,
     StaleSnapshotError,
     filter_harvest_points,
     latest_jp_refresh_ms,
@@ -12,6 +15,44 @@ from iaa.tasks.mysekai.haruki_source import (
 
 
 class MySekaiHarukiSourceTests(unittest.TestCase):
+    def test_snapshot_prefers_resource_clock_and_bounds_future_skew(self) -> None:
+        now_ms = 1_800_000_000_000
+        stale_ms = latest_jp_refresh_ms(now_ms) - 1
+        with self.assertRaises(StaleSnapshotError):
+            parse_mysekai_snapshot(
+                {
+                    'updatedResources': {'now': stale_ms},
+                    'now': now_ms,
+                    'upload_time': now_ms,
+                },
+                now_ms=now_ms,
+            )
+        for raw in (
+            {
+                'updatedResources': {'now': now_ms},
+                'now': stale_ms,
+                'upload_time': stale_ms,
+            },
+            {'updatedResources': {}, 'now': now_ms, 'upload_time': stale_ms},
+            {'upload_time': now_ms},
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    parse_mysekai_snapshot(raw, now_ms=now_ms).timestamp_ms, now_ms
+                )
+
+        boundary = parse_mysekai_snapshot({'now': now_ms + 300_000}, now_ms=now_ms)
+        self.assertTrue(is_snapshot_fresh(boundary, now_ms=now_ms))
+        self.assertFalse(is_snapshot_fresh(boundary, now_ms=now_ms - 1))
+        future = {'now': now_ms + 300_001}
+        with self.assertRaises(StaleSnapshotError):
+            parse_mysekai_snapshot(future, now_ms=now_ms)
+        self.assertTrue(
+            parse_mysekai_snapshot(
+                future, now_ms=now_ms, check_freshness=False
+            ).is_stale
+        )
+
     def test_jp_refresh_boundaries_guard_seconds_and_milliseconds(self) -> None:
         jst = timezone(timedelta(hours=9))
         morning = int(datetime(2026, 7, 29, 5, tzinfo=jst).timestamp() * 1000)
@@ -151,6 +192,78 @@ class MySekaiHarukiSourceTests(unittest.TestCase):
             filter_harvest_points(points, 'all', ignored_kinds=('mineral',)),
             (ordinary_wood, wood, chest, weather, birthday, blueprint, record),
         )
+
+    def test_custom_filter_matches_each_category_and_reproduces_rare_only(self) -> None:
+        points = (
+            HarvestPoint(115, 'chest', 0, 0),
+            HarvestPoint(5001, 'weather', 0, 1),
+            HarvestPoint(8001, 'birthday', 0, 2),
+            HarvestPoint(1001, 'wood', 0, 3),
+            HarvestPoint(2001, 'mineral', 0, 4),
+            HarvestPoint(3001, 'toolbox', 0, 5),
+            HarvestPoint(4001, 'plant', 0, 6),
+            HarvestPoint(9001, 'other', 0, 7, (HarvestDrop('mysekai_item', 5, 1),)),
+            HarvestPoint(
+                3002, 'toolbox', 0, 8, (HarvestDrop('mysekai_blueprint', 5, 1),)
+            ),
+            HarvestPoint(
+                4002, 'plant', 0, 9, (HarvestDrop('mysekai_music_record', 5, 1),)
+            ),
+            HarvestPoint(1002, 'wood', 0, 10, (HarvestDrop('mysekai_material', 5, 1),)),
+        )
+        expected_indexes: dict[MySekaiGatherTarget, tuple[int, ...]] = {
+            'chest': (0,),
+            'blueprint': (8,),
+            'music_record': (9,),
+            'weather': (1,),
+            'birthday': (2,),
+            'rare_materials': (10,),
+            'wood': (3, 10),
+            'mineral': (4,),
+            'toolbox': (5, 8),
+            'plant': (6, 9),
+            'other': (7,),
+        }
+        for target, indexes in expected_indexes.items():
+            with self.subTest(target=target):
+                self.assertEqual(
+                    filter_harvest_points(points, 'custom', gather_targets=(target,)),
+                    tuple(points[index] for index in indexes),
+                )
+
+        self.assertEqual(
+            filter_harvest_points(
+                points, 'custom', gather_targets=DEFAULT_MYSEKAI_GATHER_TARGETS
+            ),
+            filter_harvest_points(points, 'rare_only'),
+        )
+
+    def test_custom_filter_unions_categories_and_material_ids_after_exclusions(
+        self,
+    ) -> None:
+        material = HarvestPoint(
+            1001, 'wood', 0, 0, (HarvestDrop('mysekai_material', 2, 1),)
+        )
+        toolbox = HarvestPoint(
+            3001, 'toolbox', 0, 1, (HarvestDrop('mysekai_material', 2, 1),)
+        )
+        empty_toolbox = HarvestPoint(3002, 'toolbox', 0, 2)
+        unrelated = HarvestPoint(
+            4001, 'plant', 0, 3, (HarvestDrop('mysekai_item', 2, 1),)
+        )
+        points = (material, toolbox, empty_toolbox, unrelated)
+
+        self.assertEqual(
+            filter_harvest_points(points, 'custom', (2,), gather_targets=('toolbox',)),
+            (material, toolbox, empty_toolbox),
+        )
+        self.assertEqual(
+            filter_harvest_points(
+                points, 'custom', (2,), ('toolbox', 'wood'), ('toolbox',)
+            ),
+            (),
+        )
+        self.assertEqual(filter_harvest_points(points, 'custom'), ())
 
     def test_visitor_histories_distinguish_unread_from_missing(self) -> None:
         for key in ('mysekaiCharacterTalkWithReadHistories', 'visitCharacters'):

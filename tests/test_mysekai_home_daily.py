@@ -3,6 +3,8 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+import numpy as np
+
 from kotonebot.client.input import InputCapabilities, InputManager
 from kotonebot.client.protocol import TouchDriver
 from kotonebot.client.scaler import ProportionalScaler
@@ -10,7 +12,12 @@ from kotonebot.primitives import Rect
 
 from iaa.config.schemas import MySekaiConfig
 from iaa.game_ui.sekai import Joystick, StuckDetector, StuckUpdate
-from iaa.tasks.mysekai import HarukiSnapshot, home_daily, latest_jp_refresh_ms
+from iaa.tasks.mysekai import (
+    HarukiSnapshot,
+    _fragments as fragments,
+    home_daily,
+    latest_jp_refresh_ms,
+)
 from iaa.tasks.mysekai.home_daily import ConversionResult, HomeDailyResult
 
 
@@ -19,6 +26,8 @@ class MySekaiHomeDailyTests(unittest.TestCase):
         mocks = ExitStack()
         self.addCleanup(mocks.close)
         self.device = mocks.enter_context(patch.object(home_daily, 'device', Mock()))
+        self.frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.device.screenshot.return_value = self.frame
         self.camera = mocks.enter_context(patch.object(home_daily, 'Camera'))
         self.mysekai = mocks.enter_context(patch.object(home_daily.R, 'MySekai'))
         self.story = mocks.enter_context(patch.object(home_daily.R, 'Story'))
@@ -26,14 +35,14 @@ class MySekaiHomeDailyTests(unittest.TestCase):
         mocks.enter_context(patch.object(home_daily, 'server', return_value='jp'))
         mocks.enter_context(
             patch.object(
-                home_daily, '_at_home', side_effect=lambda: self.page == 'home'
+                fragments, 'at_mysekai_home', side_effect=lambda: self.page == 'home'
             )
         )
         mocks.enter_context(
-            patch.object(home_daily, 'at_mysekai_world_map', return_value=False)
+            patch.object(fragments, 'at_mysekai_world_map', return_value=False)
         )
         mocks.enter_context(
-            patch.object(home_daily, '_has_menu_overlay', return_value=False)
+            patch.object(fragments, 'has_mysekai_menu_overlay', return_value=False)
         )
         self.elapsed = 0.0
         mocks.enter_context(
@@ -239,7 +248,27 @@ class MySekaiHomeDailyTests(unittest.TestCase):
             stuck.update.call_args_list,
             [call(self.device.screenshot.return_value, is_moving=True)] * 2,
         )
-        stuck.reset.assert_called_once_with()
+        self.assertEqual(stuck.reset.call_args_list, [call()] * 3)
+
+    def test_stale_read_history_still_patrols_using_the_default_detector(self) -> None:
+        for timestamp in (latest_jp_refresh_ms() - 1, None):
+            with (
+                self.subTest(timestamp=timestamp),
+                patch.object(home_daily, 'StuckDetector') as make_detector,
+            ):
+                snapshot = HarukiSnapshot(timestamp, False, {}, False)
+                detector = make_detector.return_value
+                detector.update.side_effect = (
+                    StuckUpdate(False, 0, 0, 0, False),
+                    StuckUpdate(True, 0, 0, 1.2, True),
+                )
+                with patch.object(self.joy, 'steer', wraps=self.joy.steer) as steer:
+                    home_daily.run_home_visitors(snapshot=snapshot, max_steps=1)
+                make_detector.assert_called_once_with()
+                self.assertEqual(
+                    steer.call_args_list, [call(0), call(180.0), call(90.0)]
+                )
+                self.assertEqual(detector.reset.call_args_list, [call()] * 3)
 
     def test_talking_stops_joystick_and_skips_dialogue_until_home(self) -> None:
         talk = Mock()
@@ -317,7 +346,9 @@ class MySekaiHomeDailyTests(unittest.TestCase):
         self.assertEqual(
             self.mysekai.mock_calls, [call.Interact.ButtonTalk.find()] * (max_steps + 1)
         )
-        self.assertEqual(self.device.mock_calls, [call.screenshot()] * (max_steps + 2))
+        self.assertEqual(
+            self.device.mock_calls, [call.screenshot()] * (2 * max_steps + 2)
+        )
 
     def test_default_conversion_recipe_claims_without_refilling(self) -> None:
         interact = self._prepare_conversion()
@@ -391,7 +422,9 @@ class MySekaiHomeDailyTests(unittest.TestCase):
         actions.attach_mock(self.back.click, 'back')
 
         result = home_daily.run_conversion_machine(
-            recipe='blueprint_scraps', ui_timeout_sec=1.0
+            recipe='blueprint_scraps',
+            select_recipe=lambda recipe: True,
+            ui_timeout_sec=1.0,
         )
 
         self.assertEqual(
@@ -419,7 +452,9 @@ class MySekaiHomeDailyTests(unittest.TestCase):
         self._prepare_conversion()
 
         result = home_daily.run_conversion_machine(
-            recipe='blueprint_scraps', confirm_timeout_sec=0.5
+            recipe='blueprint_scraps',
+            select_recipe=lambda recipe: True,
+            confirm_timeout_sec=0.5,
         )
 
         self.assertEqual(

@@ -8,22 +8,25 @@ from typing import Literal, TypeAlias
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from iaa.config.schemas import DEFAULT_MYSEKAI_GATHER_TARGETS, MySekaiGatherTarget
+
 from .site_maps import GatherAreaId, WorldPoint
 
 __all__ = [
+    'DEFAULT_MYSEKAI_GATHER_TARGETS',
     'GatherFilterMode',
     'FixtureKind',
     'HarvestDrop',
     'HarvestPoint',
     'SiteHarvestPlan',
     'HarukiSnapshot',
+    'MySekaiGatherTarget',
     'StaleSnapshotError',
     'RARE_MATERIAL_IDS',
-    'RARE_FIXTURE_KINDS',
-    'RARE_RESOURCE_TYPES',
     'SITE_ID_TO_AREA',
     'AREA_TO_SITE_ID',
     'latest_jp_refresh_ms',
+    'is_snapshot_fresh',
     'fetch_haruki_public_snapshot',
     'load_local_snapshot',
     'parse_mysekai_snapshot',
@@ -42,8 +45,6 @@ _JsonMapping: TypeAlias = Mapping[str, _JsonValue]
 RARE_MATERIAL_IDS = frozenset(
     {5, 11, 12, 20, 32, 33, 34, 61, 62, 63, 64, 65, 66, 93, 94, 95, 96}
 )
-RARE_FIXTURE_KINDS = frozenset({'chest', 'weather', 'birthday'})
-RARE_RESOURCE_TYPES = frozenset({'mysekai_blueprint', 'mysekai_music_record'})
 SITE_ID_TO_AREA: dict[int, GatherAreaId] = {
     5: 'first_meadow',
     6: 'beach',
@@ -55,6 +56,7 @@ AREA_TO_SITE_ID = {area: site_id for site_id, area in SITE_ID_TO_AREA.items()}
 _ONE_HOUR_MS = 3_600_000
 _JP_REFRESH_ORIGIN_MS = (5 - 9) * _ONE_HOUR_MS
 _JP_REFRESH_PERIOD_MS = 12 * _ONE_HOUR_MS
+_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
 
 
 @dataclass(frozen=True)
@@ -89,11 +91,13 @@ class HarukiSnapshot:
 
 
 class StaleSnapshotError(ValueError):
-    def __init__(self, timestamp_ms: int | None, refresh_ms: int) -> None:
+    def __init__(self, timestamp_ms: int | None, refresh_ms: int, now_ms: int) -> None:
         self.timestamp_ms = timestamp_ms
         self.refresh_ms = refresh_ms
         if timestamp_ms is None:
             super().__init__('烤森快照缺少有效时间戳，无法验证是否为当前刷新周期。')
+        elif timestamp_ms > now_ms + _MAX_FUTURE_SKEW_MS:
+            super().__init__(f'烤森快照时间 {timestamp_ms} 超前当前时间超过 5 分钟。')
         else:
             super().__init__(
                 f'烤森快照时间 {timestamp_ms} 早于本轮刷新时间 {refresh_ms}。'
@@ -103,6 +107,18 @@ class StaleSnapshotError(ValueError):
 def latest_jp_refresh_ms(now_ms: int | None = None) -> int:
     now_ms = time_ns() // 1_000_000 if now_ms is None else now_ms
     return now_ms - (now_ms - _JP_REFRESH_ORIGIN_MS) % _JP_REFRESH_PERIOD_MS
+
+
+def _is_timestamp_fresh(timestamp: int | None, now_ms: int) -> bool:
+    return (
+        type(timestamp) is int
+        and latest_jp_refresh_ms(now_ms) <= timestamp <= now_ms + _MAX_FUTURE_SKEW_MS
+    )
+
+
+def is_snapshot_fresh(snapshot: HarukiSnapshot, *, now_ms: int | None = None) -> bool:
+    now_ms = time_ns() // 1_000_000 if now_ms is None else now_ms
+    return not snapshot.is_stale and _is_timestamp_fresh(snapshot.timestamp_ms, now_ms)
 
 
 def _decode_snapshot(payload: str | bytes) -> _JsonMapping:
@@ -225,9 +241,9 @@ def parse_mysekai_snapshot(
         (
             value
             for candidate in (
-                raw.get('upload_time'),
                 resources.get('now'),
                 raw.get('now'),
+                raw.get('upload_time'),
             )
             if (value := _number(candidate)) is not None and value >= 0
         ),
@@ -236,10 +252,10 @@ def parse_mysekai_snapshot(
     timestamp_ms = (
         None if stamp is None else int(stamp * 1000 if stamp < 1e12 else stamp)
     )
-    refresh_ms = latest_jp_refresh_ms(now_ms)
-    is_stale = timestamp_ms is None or timestamp_ms < refresh_ms
+    now_ms = time_ns() // 1_000_000 if now_ms is None else now_ms
+    is_stale = not _is_timestamp_fresh(timestamp_ms, now_ms)
     if check_freshness and is_stale:
-        raise StaleSnapshotError(timestamp_ms, refresh_ms)
+        raise StaleSnapshotError(timestamp_ms, latest_jp_refresh_ms(now_ms), now_ms)
 
     sites: dict[GatherAreaId, SiteHarvestPlan] = {}
     maps = resources.get('userMysekaiHarvestMaps', raw.get('userMysekaiHarvestMaps'))
@@ -253,36 +269,45 @@ def parse_mysekai_snapshot(
     return HarukiSnapshot(timestamp_ms, is_stale, sites, _has_unread_visitors(visit))
 
 
+def _matches_gather_targets(
+    point: HarvestPoint,
+    targets: frozenset[MySekaiGatherTarget],
+    material_ids: frozenset[int],
+) -> bool:
+    return point.fixture_kind in targets or any(
+        (drop.resource_type == 'mysekai_blueprint' and 'blueprint' in targets)
+        or (drop.resource_type == 'mysekai_music_record' and 'music_record' in targets)
+        or (
+            drop.resource_type == 'mysekai_material'
+            and drop.resource_id in material_ids
+        )
+        for drop in point.drops
+    )
+
+
 def filter_harvest_points(
     points: Iterable[HarvestPoint],
     mode: GatherFilterMode = 'rare_only',
     target_material_ids: Iterable[int] = (),
     ignored_kinds: Iterable[FixtureKind] = (),
+    gather_targets: Iterable[MySekaiGatherTarget] = (),
 ) -> tuple[HarvestPoint, ...]:
     ignored = frozenset(ignored_kinds)
     eligible = (point for point in points if point.fixture_kind not in ignored)
     if mode == 'all':
         return tuple(eligible)
+
     if mode == 'rare_only':
-        return tuple(
-            point
-            for point in eligible
-            if point.fixture_kind in RARE_FIXTURE_KINDS
-            or any(
-                drop.resource_type in RARE_RESOURCE_TYPES
-                or (
-                    drop.resource_type == 'mysekai_material'
-                    and drop.resource_id in RARE_MATERIAL_IDS
-                )
-                for drop in point.drops
-            )
-        )
-    targets = frozenset(target_material_ids)
+        gather_targets = DEFAULT_MYSEKAI_GATHER_TARGETS
+        target_material_ids = ()
+    targets = frozenset(gather_targets)
+    material_ids = frozenset(target_material_ids)
+    if 'rare_materials' in targets:
+        material_ids |= RARE_MATERIAL_IDS
+    if not targets and not material_ids:
+        return ()
     return tuple(
         point
         for point in eligible
-        if any(
-            drop.resource_type == 'mysekai_material' and drop.resource_id in targets
-            for drop in point.drops
-        )
+        if _matches_gather_targets(point, targets, material_ids)
     )
