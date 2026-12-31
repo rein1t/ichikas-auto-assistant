@@ -44,8 +44,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             ('stamina_policy', 'live_bonus'),
             ('max_gather_minutes', 15.0),
             ('max_gather_minutes', '15'),
-            ('max_vo_path_px', 3000.0),
-            ('max_vo_path_px', '3000'),
             ('target_material_ids', (1, 2)),
             ('target_material_ids', [True]),
             ('target_material_ids', [1.0]),
@@ -90,7 +88,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
                 'use_bulk_gather': False,
                 'stamina_policy': 'stop',
                 'max_gather_minutes': 15,
-                'max_vo_path_px': 3000,
                 'debug_overlay': False,
             },
         )
@@ -140,7 +137,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             skip_empty_areas=False,
             use_sprint=False,
             max_gather_minutes=80,
-            max_vo_path_px=1500,
             debug_overlay=True,
         )
 
@@ -163,9 +159,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             ('max_gather_minutes', 0),
             ('max_gather_minutes', 121),
             ('max_gather_minutes', True),
-            ('max_vo_path_px', 499),
-            ('max_vo_path_px', 20001),
-            ('max_vo_path_px', True),
         ):
             with self.subTest(field=field, value=value):
                 with self.assertRaises(ValidationError) as raised:
@@ -185,7 +178,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             material_field = 'tasks.mysekai.target_material_ids'
 
             controller.setField('tasks.mysekai.max_gather_minutes', '25')
-            controller.setField('tasks.mysekai.max_vo_path_px', ' 500 ')
             controller.setField(material_field, '7, 2 7,03')
 
             self.assertEqual(
@@ -199,21 +191,17 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             ]['mysekai']
             self.assertEqual(saved['max_gather_minutes'], 25)
             self.assertIs(type(saved['max_gather_minutes']), int)
-            self.assertEqual(saved['max_vo_path_px'], 500)
-            self.assertIs(type(saved['max_vo_path_px']), int)
             self.assertEqual(saved['target_material_ids'], [7, 2, 3])
             self.assertEqual(
                 controller.config['tasks']['mysekai']['target_material_ids'], [7, 2, 3]
             )
 
             controller.setListField(material_field, [5, 1, 5, 3, 1])
-            controller.setField('tasks.mysekai.max_vo_path_px', '20000')
             self.assertTrue(controller.save())
             saved = create_store(conf_dir).read_raw(config.current_config_name)[
                 'tasks'
             ]['mysekai']
             self.assertEqual(saved['target_material_ids'], [5, 1, 3])
-            self.assertEqual(saved['max_vo_path_px'], 20000)
 
             controller.setField(material_field, ' ')
             self.assertTrue(controller.save())
@@ -233,15 +221,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             ('max_gather_minutes', 121, 'range'),
             ('max_gather_minutes', '9' * 5000, 'numeric'),
             ('max_gather_minutes', '２５', 'numeric'),
-            ('max_vo_path_px', None, 'required'),
-            ('max_vo_path_px', '  ', 'required'),
-            ('max_vo_path_px', '3000.0', 'numeric'),
-            ('max_vo_path_px', 3000.0, 'numeric'),
-            ('max_vo_path_px', True, 'numeric'),
-            ('max_vo_path_px', '9' * 5000, 'numeric'),
-            ('max_vo_path_px', '-1', 'range'),
-            ('max_vo_path_px', '499', 'range'),
-            ('max_vo_path_px', 20001, 'range'),
             ('target_material_ids', '7, 0', 'invalid'),
             ('target_material_ids', '-2, 7', 'invalid'),
             ('target_material_ids', '7;2', 'invalid'),
@@ -299,7 +278,6 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
             'use_sprint',
             'stamina_policy',
             'max_gather_minutes',
-            'max_vo_path_px',
         ):
             self.assertIn(f'settings.field.mysekai.{field}', ZH_CN)
             self.assertIn(f'settings.help.mysekai.{field}', ZH_CN)
@@ -363,8 +341,8 @@ class MySekaiConfigAndUiTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             MySekaiConfig.model_validate({'gather_areas': ['beach', 'unknown']})
         self.assertEqual(ZH_CN.keys(), EN_US.keys())
-        self.assertEqual(len(ZH_CN), 488)
-        self.assertEqual(len(EN_US), 488)
+        self.assertEqual(len(ZH_CN), 483)
+        self.assertEqual(len(EN_US), 483)
 
         field = 'tasks.mysekai.gather_areas'
         with TemporaryDirectory() as root:

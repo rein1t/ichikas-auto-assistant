@@ -316,7 +316,6 @@ ZH_CN: dict[str, str] = {
     'settings.field.mysekai.target_material_ids': '目标素材 ID',
     'settings.field.mysekai.skip_empty_areas': '跳过无目标区域',
     'settings.field.mysekai.use_sprint': '移动时冲刺',
-    'settings.field.mysekai.max_vo_path_px': '重标定前最大累计里程（像素）',
     'settings.field.mysekai.max_gather_minutes': '采集时限（分钟）',
     'settings.field.mysekai.debug_overlay': '输出调试叠图',
     'settings.field.scheduler.continue_on_error': '错误时继续执行后续任务',
@@ -347,7 +346,6 @@ ZH_CN: dict[str, str] = {
     'settings.help.mysekai.use_sprint': '允许前往采集目标时使用冲刺。',
     'settings.help.mysekai.stamina_policy': '体力耗尽时结束本次采集。',
     'settings.help.mysekai.max_gather_minutes': '一次采集任务中所有已选岛屿共用的总时限，单位为分钟。',
-    'settings.help.mysekai.max_vo_path_px': '重标定前允许的最大累计里程，范围为 500 至 20000 像素。',
     'settings.help.mysekai.debug_overlay': '将调试叠图输出到 logs/mysekai_debug/。',
     'settings.notice.nemu_ipc_tip': 'MuMu 模拟器选择 NemuIPC 效果最佳',
     'settings.notice.qemu_grpc_resolution_tip': '使用 QEMU gRPC 控制方式时，请在 Android Studio AVD Manager 中预先将分辨率配置为 1280x720。',
@@ -426,9 +424,6 @@ ZH_CN: dict[str, str] = {
     'settings.error.mysekai_max_gather_minutes_required': '采集时限不能为空',
     'settings.error.mysekai_max_gather_minutes_numeric': '采集时限必须是整数',
     'settings.error.mysekai_max_gather_minutes_range': '采集时限必须在 1 到 120 分钟之间',
-    'settings.error.mysekai_max_vo_path_px_required': '重标定前最大累计里程不能为空',
-    'settings.error.mysekai_max_vo_path_px_numeric': '重标定前最大累计里程必须是整数',
-    'settings.error.mysekai_max_vo_path_px_range': '重标定前最大累计里程必须在 500 到 20000 像素之间',
     'settings.error.mysekai_target_material_ids_invalid': '目标素材 ID 必须是正整数，用逗号或空格分隔',
     'settings.error.mysekai_gather_targets_invalid': '自定义采集项包含无效选项',
     'settings.error.unknown_field': '未知字段: {field}',
@@ -498,7 +493,7 @@ ZH_CN: dict[str, str] = {
     'error.device.not_initialized': '上下文准备后设备未初始化',
     'error.task.unknown_manual': '未知的手动任务: {task_id}',
 }
-"""中文文案，共 488 条。"""
+"""中文文案，共 483 条。"""
 
 EN_US: dict[str, str] = {
     'app.name': 'Ichika Auto Assistant',
@@ -808,7 +803,6 @@ EN_US: dict[str, str] = {
     'settings.field.mysekai.target_material_ids': 'Target material IDs',
     'settings.field.mysekai.skip_empty_areas': 'Skip areas with no targets',
     'settings.field.mysekai.use_sprint': 'Sprint while moving',
-    'settings.field.mysekai.max_vo_path_px': 'Maximum cumulative travel distance before recalibration (pixels)',
     'settings.field.mysekai.max_gather_minutes': 'Gathering time limit (minutes)',
     'settings.field.mysekai.debug_overlay': 'Save debug overlays',
     'settings.field.scheduler.continue_on_error': 'Continue remaining tasks on error',
@@ -839,7 +833,6 @@ EN_US: dict[str, str] = {
     'settings.help.mysekai.use_sprint': 'Allow sprinting when moving to gathering targets.',
     'settings.help.mysekai.stamina_policy': 'End the gathering run when stamina runs out.',
     'settings.help.mysekai.max_gather_minutes': 'Total time limit in minutes shared by all selected islands in one gathering run.',
-    'settings.help.mysekai.max_vo_path_px': 'Maximum cumulative travel distance before recalibration, from 500 to 20000 pixels.',
     'settings.help.mysekai.debug_overlay': 'Save debug overlays to logs/mysekai_debug/.',
     'settings.notice.nemu_ipc_tip': 'Nemu IPC works best for MuMu emulators',
     'settings.notice.qemu_grpc_resolution_tip': 'When using the QEMU gRPC control method, set the resolution to 1280x720 in Android Studio AVD Manager in advance.',
@@ -918,9 +911,6 @@ EN_US: dict[str, str] = {
     'settings.error.mysekai_max_gather_minutes_required': 'Gathering time limit is required',
     'settings.error.mysekai_max_gather_minutes_numeric': 'Gathering time limit must be a whole number',
     'settings.error.mysekai_max_gather_minutes_range': 'Gathering time limit must be between 1 and 120 minutes',
-    'settings.error.mysekai_max_vo_path_px_required': 'Maximum cumulative travel distance before recalibration is required',
-    'settings.error.mysekai_max_vo_path_px_numeric': 'Maximum cumulative travel distance before recalibration must be a whole number',
-    'settings.error.mysekai_max_vo_path_px_range': 'Maximum cumulative travel distance before recalibration must be between 500 and 20000 pixels',
     'settings.error.mysekai_target_material_ids_invalid': 'Target material IDs must be positive integers separated by commas or spaces',
     'settings.error.mysekai_gather_targets_invalid': 'Custom gathering targets contain invalid entries',
     'settings.error.unknown_field': 'Unknown field: {field}',
@@ -990,7 +980,7 @@ EN_US: dict[str, str] = {
     'error.device.not_initialized': 'Device not initialized after context preparation',
     'error.task.unknown_manual': 'Unknown manual task: {task_id}',
 }
-"""英文文案，共 488 条覆盖中文默认表。"""
+"""英文文案，共 483 条覆盖中文默认表。"""
 
 OVERLAY: dict[str, dict[str, str]] = {'zh_CN': ZH_CN, 'en_US': EN_US}
 """语言到覆盖表的映射，可直接作为 ``TextResolver`` 的 ``overlay`` 参数。"""

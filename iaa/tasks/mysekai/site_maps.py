@@ -13,6 +13,7 @@ __all__ = [
     'SiteCoordinateSpec',
     'SITE_SPECS',
     'RoutePlanner',
+    'crossed_directed_gate',
     'get_site_spec',
     'get_route_planner',
 ]
@@ -106,11 +107,56 @@ class SiteCoordinateSpec:
             self.m_yx * dx + self.m_yz * dz,
         )
 
-    def screen_offset_to_world(self, dx_px: float, dy_px: float) -> WorldPoint:
+    def screen_delta_to_world_delta(self, dx_px: float, dy_px: float) -> WorldPoint:
         det = self.m_xx * self.m_yz - self.m_xz * self.m_yx
         dx = (self.m_yz * dx_px - self.m_xz * dy_px) / det
         dz = (-self.m_yx * dx_px + self.m_xx * dy_px) / det
+        return dx, dz
+
+    def screen_offset_to_world(self, dx_px: float, dy_px: float) -> WorldPoint:
+        dx, dz = self.screen_delta_to_world_delta(dx_px, dy_px)
         return self.spawn_x + dx, self.spawn_z + dz
+
+
+def crossed_directed_gate(
+    prev_xz: WorldPoint,
+    curr_xz: WorldPoint,
+    gate_xz: WorldPoint,
+    forward_dir: WorldPoint,
+    *,
+    half_width: float = 1.5,
+) -> bool:
+    if not all(
+        isfinite(value) for value in (*prev_xz, *curr_xz, *gate_xz, *forward_dir)
+    ):
+        raise ValueError('门线坐标和方向必须为有限数值。')
+    if not isfinite(half_width) or half_width <= 0.0:
+        raise ValueError('门线半宽必须为有限正数。')
+    fx, fz = forward_dir
+    scale = max(abs(fx), abs(fz))
+    if scale == 0.0:
+        raise ValueError('门线方向不得为零向量。')
+    fx, fz = fx / scale, fz / scale
+    length = hypot(fx, fz)
+    fx, fz = fx / length, fz / length
+    gx, gz = gate_xz
+    px, pz = prev_xz[0] - gx, prev_xz[1] - gz
+    cx, cz = curr_xz[0] - gx, curr_xz[1] - gz
+    before = px * fx + pz * fz
+    after = cx * fx + cz * fz
+    if not (
+        isfinite(before)
+        and isfinite(after)
+        and before <= 0.0 <= after
+        and before < after
+    ):
+        return False
+    along = max(-before, after)
+    behind, ahead = -before / along, after / along
+    fraction = behind / (behind + ahead)
+    ix = (1.0 - fraction) * px + fraction * cx
+    iz = (1.0 - fraction) * pz + fraction * cz
+    return abs(iz * fx - ix * fz) <= half_width
 
 
 SITE_SPECS: dict[GatherAreaId, SiteCoordinateSpec] = {

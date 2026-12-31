@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from kotonebot.primitives import Rect
@@ -26,7 +27,10 @@ class VisualOdometryTests(unittest.TestCase):
         update = self.odometry.update(shifted)
 
         self.assertEqual(update.method, 'SparseLK')
-        self.assertGreaterEqual(update.inliers, 6)
+        self.assertTrue(update.accepted)
+        self.assertGreaterEqual(update.inliers, 16)
+        self.assertGreaterEqual(update.support_blocks, 2)
+        self.assertLessEqual(update.max_block_share, 0.60)
         self.assertAlmostEqual(update.dx_px, 11.0, delta=0.25)
         self.assertAlmostEqual(update.dy_px, 7.0, delta=0.25)
 
@@ -37,7 +41,9 @@ class VisualOdometryTests(unittest.TestCase):
         update = self.odometry.update(shifted)
 
         self.assertEqual(update.method, 'LargePhase')
-        self.assertLess(update.inliers, 6)
+        self.assertTrue(update.accepted)
+        self.assertEqual(update.inliers, 0)
+        self.assertEqual(update.support_blocks, 3)
         self.assertAlmostEqual(update.dx_px, 77.0, delta=0.5)
         self.assertAlmostEqual(update.dy_px, -45.0, delta=0.5)
 
@@ -45,6 +51,8 @@ class VisualOdometryTests(unittest.TestCase):
         skipped = self.odometry.update(np.empty((0, 0, 3), np.uint8))
 
         self.assertEqual(skipped.method, 'None')
+        self.assertFalse(skipped.accepted)
+        self.assertEqual(skipped.reject_reason, 'invalid_frame')
         self.assertEqual(skipped.inliers, 0)
         self.assertEqual(
             (skipped.dx_px, skipped.dy_px, skipped.step_distance_px), (0.0, 0.0, 0.0)
@@ -70,7 +78,7 @@ class VisualOdometryTests(unittest.TestCase):
         expected[:115, :150] = 0
         expected[:115, 760:] = 0
         expected[:480, 1170:] = 0
-        expected[370:, :380] = 0
+        expected[300:, :380] = 0
         expected[440:, 860:] = 0
         expected[280:460, 560:720] = 0
         expected[:20] = expected[-20:] = 0
@@ -93,9 +101,57 @@ class VisualOdometryTests(unittest.TestCase):
 
         self.odometry.reset(-4.0, 9.0)
         reset = self.odometry.update(shifted)
+        self.assertTrue(reset.accepted)
+        self.assertEqual(reset.method, 'Init')
+        self.assertEqual(
+            (reset.dx_px, reset.dy_px, reset.step_distance_px), (0.0, 0.0, 0.0)
+        )
         self.assertEqual(
             (reset.x_px, reset.y_px, reset.total_path_px), (-4.0, 9.0, 0.0)
         )
+
+    def test_rejects_concentrated_inliers_or_opposing_phase_rois(self) -> None:
+        flat = np.zeros_like(self.texture)
+        localized = flat.copy()
+        localized[125:215, 400:540] = self.texture[125:215, 400:540]
+        with self.subTest(reason='concentrated_inliers'):
+            self.odometry.reset(12.0, 25.0)
+            self.odometry.update(localized)
+            update = self.odometry.update(np.roll(localized, (-4, -6), axis=(0, 1)))
+            self.assertGreaterEqual(update.inliers, 16)
+            self.assertLessEqual(update.inliers, 28)
+            self.assertEqual(update.support_blocks, 1)
+            self.assertEqual(update.max_block_share, 1.0)
+            self.assertEqual(update.reject_reason, 'concentrated_inliers')
+            self.assertFalse(update.accepted)
+            self.assertEqual(update.method, 'None')
+            self.assertEqual(
+                (update.dx_px, update.dy_px, update.step_distance_px), (0.0, 0.0, 0.0)
+            )
+            self.assertEqual(
+                (update.x_px, update.y_px, update.total_path_px), (12.0, 25.0, 0.0)
+            )
+
+        with (
+            self.subTest(reason='inconsistent_phase'),
+            patch(
+                'iaa.game_ui.sekai.visual_odometry.cv2.phaseCorrelate',
+                side_effect=[((8.0, 0.0), 0.8), ((-8.0, 0.0), 0.9), ((1.0, 0.0), 0.05)],
+            ),
+        ):
+            self.odometry.reset(12.0, 25.0)
+            self.odometry.update(flat)
+            update = self.odometry.update(flat)
+            self.assertEqual(update.reject_reason, 'inconsistent_phase')
+            self.assertEqual(update.support_blocks, 0)
+            self.assertFalse(update.accepted)
+            self.assertEqual(update.method, 'None')
+            self.assertEqual(
+                (update.dx_px, update.dy_px, update.step_distance_px), (0.0, 0.0, 0.0)
+            )
+            self.assertEqual(
+                (update.x_px, update.y_px, update.total_path_px), (12.0, 25.0, 0.0)
+            )
 
 
 class MySekaiStuckDetectorTests(unittest.TestCase):
@@ -131,6 +187,10 @@ class MySekaiStuckDetectorTests(unittest.TestCase):
                 update = self.detector.update(moved, is_moving=True, now=step * 0.4)
                 self.assertTrue(update.sampled)
                 self.assertFalse(update.is_stuck)
+                self.assertEqual(update.status, 'MOVING')
+                self.assertEqual(update.valid_rois, len(DEFAULT_STUCK_ROIS))
+                self.assertAlmostEqual(update.dx_px, 12.0, delta=1.0)
+                self.assertAlmostEqual(update.dy_px, 8.0, delta=1.0)
                 self.assertAlmostEqual(
                     update.displacement_px, (8**2 + 12**2) ** 0.5, delta=1.0
                 )
@@ -143,7 +203,30 @@ class MySekaiStuckDetectorTests(unittest.TestCase):
         self.assertTrue(update.sampled)
         self.assertTrue(update.is_stuck)
         self.assertGreaterEqual(update.moving_duration_sec, 1.2)
-        self.assertLess(update.displacement_px, 0.5)
+        self.assertEqual(update.status, 'STATIC')
+        self.assertEqual(
+            (update.displacement_px, update.dx_px, update.dy_px), (0.0, 0.0, 0.0)
+        )
+
+    def test_no_valid_roi_with_changing_noise_is_unknown_not_movement(self) -> None:
+        noise = np.random.default_rng(961).integers(
+            0, 256, self.texture.shape, dtype=np.uint8
+        )
+        self.detector.update(self.texture, now=0.0)
+        with patch(
+            'iaa.game_ui.sekai.stuck_detector.cv2.phaseCorrelate',
+            return_value=((15.0, -12.0), 0.01),
+        ):
+            update = self.detector.update(noise, now=1.2)
+
+        self.assertTrue(update.sampled)
+        self.assertEqual(update.status, 'UNKNOWN')
+        self.assertEqual(update.valid_rois, 0)
+        self.assertEqual(
+            (update.dx_px, update.dy_px, update.displacement_px), (0.0, 0.0, 0.0)
+        )
+        self.assertEqual(update.cumulative_displacement_px, 0.0)
+        self.assertFalse(update.is_stuck)
 
     def test_wall_collision_expires_pre_collision_motion(self) -> None:
         self.detector.update(self.texture, now=0.0)

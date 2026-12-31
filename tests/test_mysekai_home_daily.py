@@ -232,7 +232,7 @@ class MySekaiHomeDailyTests(unittest.TestCase):
         stuck = Mock(spec=StuckDetector)
         stuck.update.side_effect = [
             StuckUpdate(False, 0.0, 0.0, 0.0, False),
-            StuckUpdate(True, 0.0, 0.0, 1.2, True),
+            StuckUpdate(True, 0.0, 0.0, 1.2, True, status='STATIC'),
         ]
         snapshot = HarukiSnapshot(latest_jp_refresh_ms(), False, {}, None)
         with patch.object(self.joy, 'steer', wraps=self.joy.steer) as steer:
@@ -260,7 +260,7 @@ class MySekaiHomeDailyTests(unittest.TestCase):
                 detector = make_detector.return_value
                 detector.update.side_effect = (
                     StuckUpdate(False, 0, 0, 0, False),
-                    StuckUpdate(True, 0, 0, 1.2, True),
+                    StuckUpdate(True, 0, 0, 1.2, True, status='STATIC'),
                 )
                 with patch.object(self.joy, 'steer', wraps=self.joy.steer) as steer:
                     home_daily.run_home_visitors(snapshot=snapshot, max_steps=1)

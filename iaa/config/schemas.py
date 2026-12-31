@@ -224,14 +224,13 @@ class MySekaiConfig(BaseModel):
     use_bulk_gather: bool = False
     stamina_policy: Literal['stop'] = 'stop'
     max_gather_minutes: int = Field(default=15, ge=1, le=120)
-    max_vo_path_px: int = Field(default=3000, ge=500, le=20000)
     debug_overlay: bool = False
 
-    @field_validator('max_gather_minutes', 'max_vo_path_px', mode='before')
+    @field_validator('max_gather_minutes', mode='before')
     @classmethod
     def _validate_gather_limit(cls, value: int) -> int:
         if type(value) is not int:
-            raise ValueError('采集时限与累计里程必须是整数。')
+            raise ValueError('采集时限必须是整数。')
         return value
 
     @field_validator('gather_areas', 'gather_targets')

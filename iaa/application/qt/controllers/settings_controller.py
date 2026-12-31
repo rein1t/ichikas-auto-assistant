@@ -273,15 +273,11 @@ class SettingsController(QObject):
 
         mysekai = data.get('tasks', {}).get('mysekai')
         if isinstance(mysekai, dict):
-            for field in ('max_gather_minutes', 'max_vo_path_px'):
-                value = mysekai.get(field)
-                if isinstance(value, str):
-                    text = value.strip()
-                    digits = (
-                        text.removeprefix('-') if field == 'max_vo_path_px' else text
-                    )
-                    if len(digits) <= 10 and digits.isascii() and digits.isdecimal():
-                        mysekai[field] = int(text)
+            value = mysekai.get('max_gather_minutes')
+            if isinstance(value, str):
+                text = value.strip()
+                if len(text) <= 10 and text.isascii() and text.isdecimal():
+                    mysekai['max_gather_minutes'] = int(text)
 
             gather_areas = mysekai.get('gather_areas')
             if _valid_mysekai_gather_areas(gather_areas):
@@ -365,24 +361,21 @@ class SettingsController(QObject):
 
         mysekai = data.get('tasks', {}).get('mysekai')
         if isinstance(mysekai, dict):
-            for field, minimum, maximum in (
-                ('max_gather_minutes', 1, 120),
-                ('max_vo_path_px', 500, 20000),
-            ):
-                value = mysekai.get(field)
-                if value is None or (isinstance(value, str) and not value.strip()):
-                    error = 'required'
-                elif type(value) is not int:
-                    error = 'numeric'
-                elif not minimum <= value <= maximum:
-                    error = 'range'
-                else:
-                    continue
+            value = mysekai.get('max_gather_minutes')
+            if value is None or (isinstance(value, str) and not value.strip()):
+                error = 'required'
+            elif type(value) is not int:
+                error = 'numeric'
+            elif not 1 <= value <= 120:
+                error = 'range'
+            else:
+                error = None
+            if error is not None:
                 issues.append(
                     {
                         'severity': 'error',
-                        'field': f'tasks.mysekai.{field}',
-                        'message': _msg(f'settings.error.mysekai_{field}_{error}'),
+                        'field': 'tasks.mysekai.max_gather_minutes',
+                        'message': _msg(f'settings.error.mysekai_max_gather_minutes_{error}'),
                     }
                 )
 

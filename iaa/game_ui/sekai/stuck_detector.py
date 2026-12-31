@@ -4,13 +4,16 @@ from dataclasses import dataclass
 from math import hypot, isfinite, ulp
 from numbers import Real
 from time import monotonic
+from typing import Literal
 
 import cv2
 import numpy as np
 from cv2.typing import MatLike
 from kotonebot.primitives import Rect
 
-__all__ = ['DEFAULT_STUCK_ROIS', 'StuckDetector', 'StuckUpdate']
+__all__ = ['DEFAULT_STUCK_ROIS', 'StuckDetector', 'StuckStatus', 'StuckUpdate']
+
+StuckStatus = Literal['STATIC', 'MOVING', 'UNKNOWN']
 
 DEFAULT_STUCK_ROIS: tuple[Rect, ...] = (
     Rect(260, 110, 220, 150),
@@ -27,6 +30,22 @@ class StuckUpdate:
     cumulative_displacement_px: float
     moving_duration_sec: float
     sampled: bool
+    status: StuckStatus = 'UNKNOWN'
+    dx_px: float = 0.0
+    dy_px: float = 0.0
+    valid_rois: int = 0
+
+
+@dataclass(frozen=True)
+class _RoiMotion:
+    status: StuckStatus = 'UNKNOWN'
+    dx: float = 0.0
+    dy: float = 0.0
+    valid_rois: int = 0
+
+    @property
+    def displacement(self) -> float:
+        return hypot(self.dx, self.dy)
 
 
 def _is_finite_number(value: float) -> bool:
@@ -83,14 +102,15 @@ class StuckDetector:
 
     @property
     def last_displacement_px(self) -> float:
-        return self._last_displacement_px
+        return self._last_motion.displacement
 
     def reset(self) -> None:
         self._previous_rois: tuple[MatLike | None, ...] = ()
         self._last_sample_time: float | None = None
         self._moving_since: float | None = None
+        self._reliable_since: float | None = None
         self._samples.clear()
-        self._last_displacement_px = 0.0
+        self._last_motion = _RoiMotion()
 
     def _extract_rois(self, frame: MatLike) -> tuple[MatLike | None, ...]:
         frame_h, frame_w = frame.shape[:2]
@@ -115,13 +135,17 @@ class StuckDetector:
             patches.append(patch)
         return tuple(patches)
 
-    def _measure_displacement(self, current_rois: tuple[MatLike | None, ...]) -> float:
-        displacements: list[float] = []
+    def _measure_displacement(
+        self, current_rois: tuple[MatLike | None, ...]
+    ) -> _RoiMotion:
+        shifts: list[tuple[float, float]] = []
         all_static = True
-        for previous, current in zip(self._previous_rois, current_rois):
+        for previous, current in zip(self._previous_rois, current_rois, strict=True):
             if previous is None or current is None or previous.shape != current.shape:
                 all_static = False
                 continue
+            static = bool(np.mean(np.abs(current - previous)) <= 1e-3)
+            all_static = all_static and static
             height, width = current.shape
             size = width, height
             window = self._windows.get(size)
@@ -131,13 +155,21 @@ class StuckDetector:
             (dx, dy), response = cv2.phaseCorrelate(
                 previous.copy(), current.copy(), window
             )
-            if isfinite(dx) and isfinite(dy) and response >= self._min_response:
-                displacements.append(hypot(dx, dy))
-            elif all_static:
-                all_static = bool(np.mean(np.abs(current - previous)) <= 1e-3)
-        if displacements:
-            return float(np.median(displacements))
-        return 0.0 if all_static else self._min_displacement_px
+            if (
+                isfinite(hypot(dx, dy))
+                and isfinite(response)
+                and response >= self._min_response
+            ):
+                shifts.append((0.0, 0.0) if static else (dx, dy))
+        valid_rois = len(shifts)
+        if all_static:
+            return _RoiMotion('STATIC', valid_rois=valid_rois)
+        if not shifts:
+            return _RoiMotion()
+        dx, dy = map(float, np.median(shifts, axis=0))
+        if not isfinite(hypot(dx, dy)):
+            return _RoiMotion()
+        return _RoiMotion('MOVING' if dx or dy else 'STATIC', dx, dy, valid_rois)
 
     def _cumulative_displacement(self, current_time: float) -> float:
         cutoff = current_time - self._stuck_duration_sec
@@ -169,24 +201,42 @@ class StuckDetector:
             self.reset()
             self._previous_rois = self._extract_rois(frame)
             self._moving_since = self._last_sample_time = current_time
+            self._reliable_since = current_time
             return StuckUpdate(False, 0.0, 0.0, 0.0, False)
 
         moving_duration = current_time - moving_since
-        if not _has_elapsed(last_sample_time, current_time, self._sample_interval_sec):
-            cumulative = self._cumulative_displacement(current_time)
-            return StuckUpdate(
-                False, self._last_displacement_px, cumulative, moving_duration, False
-            )
+        sampled = _has_elapsed(
+            last_sample_time, current_time, self._sample_interval_sec
+        )
+        if sampled:
+            current_rois = self._extract_rois(frame)
+            self._last_motion = self._measure_displacement(current_rois)
+            self._previous_rois = current_rois
+            self._last_sample_time = current_time
+            if self._last_motion.status == 'UNKNOWN':
+                self._reliable_since = None
+            else:
+                if self._reliable_since is None:
+                    self._reliable_since = last_sample_time
+                self._samples.append((current_time, self._last_motion.displacement))
 
-        current_rois = self._extract_rois(frame)
-        step_disp = self._measure_displacement(current_rois)
-        self._previous_rois = current_rois
-        self._last_sample_time = current_time
-        self._samples.append((current_time, step_disp))
+        motion = self._last_motion
         cumulative = self._cumulative_displacement(current_time)
+        reliable_since = self._reliable_since
         is_stuck = (
-            _has_elapsed(moving_since, current_time, self._stuck_duration_sec)
+            sampled
+            and reliable_since is not None
+            and _has_elapsed(reliable_since, current_time, self._stuck_duration_sec)
             and cumulative < self._min_displacement_px
         )
-        self._last_displacement_px = step_disp
-        return StuckUpdate(is_stuck, step_disp, cumulative, moving_duration, True)
+        return StuckUpdate(
+            is_stuck,
+            motion.displacement,
+            cumulative,
+            moving_duration,
+            sampled,
+            motion.status,
+            motion.dx,
+            motion.dy,
+            motion.valid_rois,
+        )

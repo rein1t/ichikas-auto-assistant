@@ -3,7 +3,15 @@ from dataclasses import replace
 from itertools import pairwise
 from math import hypot
 
-from iaa.tasks.mysekai.site_maps import RouteWaypoint, get_route_planner, get_site_spec
+import numpy as np
+
+from iaa.game_ui.sekai import VisualOdometry
+from iaa.tasks.mysekai.site_maps import (
+    RouteWaypoint,
+    crossed_directed_gate,
+    get_route_planner,
+    get_site_spec,
+)
 
 
 class MySekaiSiteMapsTests(unittest.TestCase):
@@ -189,6 +197,55 @@ class MySekaiSiteMapsTests(unittest.TestCase):
                     self.assertRaises(ValueError),
                 ):
                     replace(spec, **{field: value})
+
+    def test_reseeding_reference_preserves_pose_and_mileage(self) -> None:
+        spec = self.planner.spec
+        odometry = VisualOdometry()
+        odometry.reset(35.0, -21.0)
+        texture = np.random.default_rng(315).integers(
+            0, 256, (720, 1280), dtype=np.uint8
+        )
+        odometry.update(texture)
+        moved = odometry.update(np.roll(texture, (-7, -11), axis=(0, 1)))
+        self.assertTrue(moved.accepted)
+        self.assertGreater(moved.total_path_px, 0.0)
+        world = spec.screen_offset_to_world(moved.x_px, moved.y_px)
+        replacement = texture[::2, ::2]
+
+        self.assertTrue(odometry.seed_reference(replacement))
+        self.assertFalse(odometry.seed_reference(np.empty((0, 0), np.uint8)))
+        self.assertEqual(odometry.mask.shape, replacement.shape)
+        self.assertEqual(
+            (odometry.x_px, odometry.y_px, odometry.total_path_px),
+            (moved.x_px, moved.y_px, moved.total_path_px),
+        )
+        self.assertEqual(
+            spec.screen_offset_to_world(odometry.x_px, odometry.y_px), world
+        )
+        update = odometry.update(np.roll(replacement, (-4, 5), axis=(0, 1)))
+        self.assertTrue(update.accepted)
+        self.assertAlmostEqual(update.dx_px, -5.0, delta=0.25)
+        self.assertAlmostEqual(update.dy_px, 4.0, delta=0.25)
+
+    def test_screen_delta_and_high_speed_directed_gate_are_spawn_independent(
+        self,
+    ) -> None:
+        spec = replace(self.planner.spec, spawn_x=12.0, spawn_z=-8.0)
+        gate = spec.spawn_x, spec.spawn_z
+        start = gate[0] - 2.0, gate[1] + 1.0
+        end = gate[0] + 2.0, gate[1] + 1.0
+        sx, sy = spec.world_to_screen_offset(*start)
+        ex, ey = spec.world_to_screen_offset(*end)
+        self.assertGreater(hypot(sx, sy), 30.0)
+        self.assertGreater(hypot(ex, ey), 30.0)
+        delta = spec.screen_delta_to_world_delta(ex - sx, ey - sy)
+        self.assertEqual(delta, (4.0, 0.0))
+        self.assertEqual(spec.screen_offset_to_world(ex - sx, ey - sy), (16.0, -8.0))
+        self.assertTrue(crossed_directed_gate(start, end, gate, delta))
+        self.assertFalse(crossed_directed_gate(end, start, gate, delta))
+        self.assertFalse(
+            crossed_directed_gate((start[0], -6.0), (end[0], -6.0), gate, delta)
+        )
 
     def test_flower_garden_clears_south_before_crossing_the_bridge(self) -> None:
         planner = get_route_planner('flower_garden')

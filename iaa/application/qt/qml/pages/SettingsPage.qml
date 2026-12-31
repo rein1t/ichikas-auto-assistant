@@ -760,13 +760,6 @@ PageContainer {
                     placeholder: "15"
                     help: Tr.t("settings.help.mysekai.max_gather_minutes")
                 }
-                FormTextField {
-                    label: Tr.t("settings.field.mysekai.max_vo_path_px")
-                    binder: formB
-                    field: "tasks.mysekai.max_vo_path_px"
-                    placeholder: "3000"
-                    help: Tr.t("settings.help.mysekai.max_vo_path_px")
-                }
                 FormCheckBox {
                     label: Tr.t("settings.field.mysekai.debug_overlay")
                     binder: formB

@@ -129,11 +129,14 @@ def _patrol_frames(
         joy.stop()
         if stuck_detector is not None and monotonic() < deadline:
             moved_frame = device.screenshot()
-            if (
-                fragments.at_mysekai_home()
-                and stuck_detector.update(moved_frame, is_moving=True).is_stuck
-            ):
-                _recover_visitor_patrol(joy, stuck_detector, angle, deadline)
+            if not fragments.at_mysekai_home():
+                continue
+            motion = stuck_detector.update(moved_frame, is_moving=True)
+            if motion.sampled:
+                if motion.status == 'UNKNOWN':
+                    stuck_detector.reset()
+                elif motion.is_stuck:
+                    _recover_visitor_patrol(joy, stuck_detector, angle, deadline)
 
 
 def _click_match(
